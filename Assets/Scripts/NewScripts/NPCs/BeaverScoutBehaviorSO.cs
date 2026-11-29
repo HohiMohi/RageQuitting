@@ -25,6 +25,7 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
     [SerializeField] private float noticePlayerLockDuration = 1.25f;
     [SerializeField] private float followDurationMin = 15f;
     [SerializeField] private float followDurationMax = 30f;
+    [SerializeField, Min(0.1f)] private float playerMemoryDurationSeconds = 120f;
     [SerializeField] private float followRefreshInterval = 0.25f;
     [SerializeField] private float followStoppingDistance = 1.5f;
     [SerializeField] private BeaverAttackPatternConfig closeCombatAttack = new BeaverAttackPatternConfig(
@@ -66,6 +67,7 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
     public float NoticePlayerLockDuration => Mathf.Max(0f, noticePlayerLockDuration);
     public float FollowDurationMin => Mathf.Max(0.1f, Mathf.Min(followDurationMin, followDurationMax));
     public float FollowDurationMax => Mathf.Max(FollowDurationMin, followDurationMax);
+    public float PlayerMemoryDurationSeconds => Mathf.Max(0.1f, playerMemoryDurationSeconds);
     public float FollowRefreshInterval => Mathf.Max(0.05f, followRefreshInterval);
     public float FollowStoppingDistance => Mathf.Max(0.1f, followStoppingDistance);
     public BeaverAttackPatternConfig CloseCombatAttack => closeCombatAttack;
@@ -158,6 +160,7 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
         {
             public Transform TargetTransform;
             public PlayerVisitState State;
+            public double? ExpiresAt;
         }
 
         private readonly Dictionary<PlayerHealth, PlayerVisitMemory> playerVisitMemory =
@@ -704,6 +707,13 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
             foreach (KeyValuePair<PlayerHealth, PlayerVisitMemory> pair in playerVisitMemory)
             {
                 PlayerHealth health = pair.Key;
+                if (pair.Value.ExpiresAt.HasValue && Time.timeAsDouble >= pair.Value.ExpiresAt.Value)
+                {
+                    stalePlayers ??= new List<PlayerHealth>();
+                    stalePlayers.Add(health);
+                    continue;
+                }
+
                 Transform trackedTransform = pair.Value.TargetTransform;
                 if (trackedTransform == null) trackedTransform = ResolvePlayerVisitTransform(health);
                 if (health == null || trackedTransform == null ||
@@ -754,7 +764,10 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
             {
                 if (!playerVisitMemory.TryGetValue(playerHealth, out PlayerVisitMemory memory))
                 {
-                    memory = new PlayerVisitMemory { State = PlayerVisitState.InitialVisit };
+                    memory = new PlayerVisitMemory
+                    {
+                        State = PlayerVisitState.InitialVisit
+                    };
                     playerVisitMemory.Add(playerHealth, memory);
                 }
 
@@ -2075,6 +2088,13 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
 
         private void ClearFollowTarget()
         {
+            if (followTargetPlayerHealth != null &&
+                playerVisitMemory.TryGetValue(followTargetPlayerHealth, out PlayerVisitMemory memory) &&
+                !memory.ExpiresAt.HasValue)
+            {
+                memory.ExpiresAt = Time.timeAsDouble + config.PlayerMemoryDurationSeconds;
+            }
+
             StopPretendingToLookAway(false);
             RestoreAgentFollowingSettings();
             isStoppedAtFollowDistance = false;

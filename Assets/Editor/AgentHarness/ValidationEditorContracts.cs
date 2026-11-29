@@ -31,6 +31,7 @@ namespace RageQuitting.Editor.AgentHarness
         public bool pipelinePackagePresent;
         public string pipelinePackageVersion;
         public bool hasRelevantUnsavedSceneState;
+        public string testRunState;
     }
 
     [Serializable]

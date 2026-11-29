@@ -45,7 +45,7 @@ function Invoke-QuickCli([string]$Name, [string[]]$Arguments) {
     $parseError = $null
     try {
         if ([string]::IsNullOrWhiteSpace($text)) { throw 'Unity CLI returned empty stdout.' }
-        $envelope = $text | ConvertFrom-Json -ErrorAction Stop
+        $envelope = ConvertFrom-HarnessUnityResponse -JsonText $text -ExitCode $execution.exitCode -CommandArguments $Arguments
     }
     catch { $parseError = $_.Exception.Message }
     $record = [ordered]@{ name = $Name; exitCode = $execution.exitCode; available = [bool]$execution.available; stdout = [System.IO.Path]::GetFullPath($stdout); stderr = [System.IO.Path]::GetFullPath($stderr); parseError = $parseError }
@@ -71,7 +71,7 @@ function Test-HealthyCall($Call) {
 function Get-VerifiedContext($Call) {
     if (-not (Test-HealthyCall $Call)) { throw 'Validation context command failed.' }
     $context = $Call.envelope.data.result
-    $required = @('projectPath', 'openScenes', 'activeScenePath', 'isCompiling', 'isUpdating',
+    $required = @('projectPath', 'openScenes', 'activeScenePath', 'isCompiling', 'isUpdating', 'testRunState',
         'isPlaying', 'isPlayingOrWillChangePlaymode', 'playModeState')
     if (-not $context -or @($required | Where-Object { -not $context.PSObject.Properties[$_] }).Count -gt 0) {
         throw 'Validation context is malformed.'
@@ -113,7 +113,8 @@ try {
     }
     $instances = if ($status.envelope.data.PSObject.Properties['instances']) {
         @($status.envelope.data.instances)
-    } else { @($status.envelope.data) }
+    } elseif ($status.envelope.data.PSObject.Properties['items']) { @($status.envelope.data.items) }
+    else { @($status.envelope.data) }
     $ready = @($instances | Where-Object {
         $path = if ($_.PSObject.Properties['projectPath']) { [string]$_.projectPath }
             elseif ($_.PSObject.Properties['project']) { [string]$_.project } else { '' }
@@ -132,7 +133,7 @@ try {
     }
     $context = Get-VerifiedContext $contextCall
     $report.precondition = $context
-    if ($context.isCompiling -or $context.isUpdating -or $context.isPlaying -or
+    if ($context.isCompiling -or $context.isUpdating -or $context.isPlaying -or $context.testRunState -ne 'idle' -or
         $context.isPlayingOrWillChangePlaymode -or $context.playModeState -ne 'Editing') {
         $errors += 'Quick validators require an idle EditMode Editor.'
         Complete-Quick 'blocked' 3 $null

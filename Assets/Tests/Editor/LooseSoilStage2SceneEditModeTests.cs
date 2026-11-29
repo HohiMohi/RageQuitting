@@ -80,8 +80,8 @@ public sealed class LooseSoilStage2SceneEditModeTests
             if (Mathf.Abs(volume.transform.position.x - 11.25f) < .01f)
             {
                 foundEast = true;
-                Assert.That(volume.transform.localPosition.x, Is.EqualTo(17.25f).Within(.01f),
-                    "East excavation is translated by its parent; its authored local X must remain local.");
+                Assert.That(volume.transform.localPosition.x, Is.EqualTo(0f).Within(.01f),
+                    "The rebased east prefab pivot is at local X zero while its world pivot remains X 11.25.");
             }
         }
         Assert.That(foundWest && foundEast, Is.True);

@@ -13,8 +13,10 @@ Dwie sparowane serie z 6 listopada obejmują łącznie 80 prób: 40 przy `Packet
 - Instrumentacja jest opcjonalna, działa wyłącznie w edytorze i jest warunkowana przez `UNITY_EDITOR && RQ_SINGLE_CARRY_DIAGNOSTICS`; domyślnie pozostaje wyłączona. Diagnostyczne DTO, liczniki i rejestrator znajdują się w `Assets/Diagnostics/SingleCarryPlacement`; cztery główne komponenty zawierają niewielkie opcjonalne haki partial, które są pomijane podczas kompilacji, gdy symbol nie jest zdefiniowany.
 - Podczas zbierania danych nie zmieniaj produkcyjnych RPC, tolerancji, zachowania rozmieszczania ani `TryGetLatestAuthoritativeWorldPose`. Publiczny hak `OnAuthorityPushTransformState` obserwuje przekazanie stanu do NGO; nie dowodzi fizycznej transmisji UDP. Zgodny callback rodzaju 4/5 przed i po wywołaniu bazowym odpowiada jednemu fizycznemu odbiorowi, a nie dwóm. Ticki lokalne właściciela, serwera i źródła należą do odrębnych domen; initial sync jest osobnym przypadkiem. Brakujące lub niejednoznaczne dane historyczne nie dowodzą przyczyny. Surowe składowe przesłanych kątów Eulera nie są zapisywane; porównanie kwaternionów jest odtwarzane i niezmienne względem znaku.
 - Dotychczasowa walidacja używała pętli zwrotnej edytora Unity w jednym procesie. Nie wykonano prób z osobnym procesem/ręcznym klientem, WAN/Relay ani ręcznego odbioru wizualnego. Ta instrumentacja działa wyłącznie w edytorze i nie jest kompilowana do buildów Player.
-- `AssetDatabase.SaveAssets()` zapisuje ustawienia PlayerSettings oraz **wszystkie zmienione zasoby edytora**. Przed przechwytywaniem danych zapisz swoją pracę i podaj `-SaveDirtyAssets` jako potwierdzenie. Launcher odmawia działania przy niezapisanych scenach i nigdy nie zapisuje ich samodzielnie.
-- Każdy przebieg zapisuje `recovery.json` przed zmianą ustawień lub środowiska. Awaria albo wymuszone zakończenie procesu może pominąć `finally`; przed kolejnym przebiegiem jawnie wykonaj Restore. Launcher używa wyłącznej blokady projektu, zachowuje niezwiązane definicje kompilacji, przywraca własną definicję i zmienną środowiskową trace, weryfikuje stan na dysku, w pamięci i załadowany typ oraz sprawdza długość ścieżek przed zmianą ustawień edytora. Nie edytuj ręcznie PlayerSettings w celu odzyskania stanu.
+- Gdy aktywny zapisany Build Profile jest dostępny, launcher dodaje tymczasowy symbol do profilu i zapisuje go przez `AssetDatabase.SaveAssetIfDirty(profile)`. Profil jest rozpoznawany i chroniony przez GUID oraz ścieżkę. Oryginalne symbole profilu i flaga są przywracane; jeśli symbol już istnieje globalnie lub w profilu, nie jest duplikowany ani dodatkowo zapisywany.
+- Gdy brak użytecznego nazwanego profilu, jawnie podaj `-SaveDirtyAssets`, aby wybrać starszą ścieżkę globalnego PlayerSettings. Ta opcja używa szerokiego `AssetDatabase.SaveAssets()`. Przy Restore ze starszym manifestem globalnym również może być potrzebna, jeśli trzeba utrwalić globalny symbol. Domyślna ścieżka profilu nie wykonuje globalnego zapisu.
+- Bramka nadal wymaga czystych natywnych assetów projektu, czystych PlayerSettings, braku dirty lub niezapisanych scen oraz bezczynnego Test Runnera. Zaimportowane obiekty nie należą do bramki scoped native.
+- Każdy przebieg zapisuje `recovery.json` przed zmianą ustawień lub środowiska. Awaria albo wymuszone zakończenie procesu może pominąć `finally`; przed kolejnym przebiegiem jawnie wykonaj Restore. Launcher używa wyłącznej blokady projektu, zachowuje niezwiązane definicje kompilacji, przywraca własną definicję i zmienną środowiskową trace, weryfikuje stan na dysku, w pamięci i załadowany typ oraz sprawdza długość ścieżek przed zmianą ustawień edytora. Restore sprawdza także SHA serializowanego profilu i może zgłosić ponowną serializację przez Unity. Nie edytuj ręcznie PlayerSettings w celu odzyskania stanu. Gdy po timeout stan runnera jest aktywny lub nieznany, pozostaw manifest odzyskiwania w toku; wykonaj Restore jawnie dopiero po ustaniu aktywności.
 
 ## Polecenia
 
@@ -22,16 +24,16 @@ Launcher: `Tools/Diagnostics/SingleCarryPlacement/Invoke-SingleCarryDiagnostics.
 
 ```powershell
 # Jedna stała para (jeden naturalny przypadek ruchu przy 0 ms i jeden przy 100 ms); domyślny tryb i liczba par
-& .\Tools\Diagnostics\SingleCarryPlacement\Invoke-SingleCarryDiagnostics.ps1 -Mode Collect -Pairs 1 -SaveDirtyAssets -Json
+& .\Tools\Diagnostics\SingleCarryPlacement\Invoke-SingleCarryDiagnostics.ps1 -Mode Collect -Pairs 1 -Json
 
 # Stała weryfikacja 9 przypadków; wymaga sześciu zamrożonych osi czasu bez przepełnienia
-& .\Tools\Diagnostics\SingleCarryPlacement\Invoke-SingleCarryDiagnostics.ps1 -Mode Verify -SaveDirtyAssets -Json
+& .\Tools\Diagnostics\SingleCarryPlacement\Invoke-SingleCarryDiagnostics.ps1 -Mode Verify -Json
 
 # Analiza rekordów osi czasu z ukończonego przebiegu. Podaj rzeczywisty katalog przebiegu i ścieżkę pliku wynikowego.
 & .\Tools\Diagnostics\SingleCarryPlacement\Analyze-SingleCarryDiagnostics.ps1 -TraceDirectory '<run>\Pair-01\Traces' -OutputPath '<run>\analysis.json'
 
 # Przywrócenie stanu na podstawie manifestu odzyskiwania, gdy przebieg został przerwany lub przywrócenie jest niepewne
-& .\Tools\Diagnostics\SingleCarryPlacement\Invoke-SingleCarryDiagnostics.ps1 -Mode Restore -RecoveryManifest '<run>\recovery.json' -SaveDirtyAssets -Json
+& .\Tools\Diagnostics\SingleCarryPlacement\Invoke-SingleCarryDiagnostics.ps1 -Mode Restore -RecoveryManifest '<run>\recovery.json' -Json
 ```
 
 `Collect` domyślnie wykonuje jedną parę i przyjmuje od 1 do 20 par; wykonuje zadaną liczbę prób i nigdy ich nie ponawia. Naturalne niepowodzenia asercji funkcjonalnych są zachowywane i powodują niezerowy kod zakończenia po wykonaniu wszystkich zleconych par; nieprawidłowe pary z powodu infrastruktury przerywają przebieg. `Verify` wymaga dziewięciu zaliczonych testów funkcjonalnych oraz sześciu zamrożonych osi czasu bez przepełnienia. Opcjonalne parametry to `-OutputRoot`, `-TimeoutSeconds` (30–900; domyślnie 180) i `-TestRunnerPath`. Ścieżki względne katalogu wynikowego i runnera są rozwiązywane względem katalogu głównego projektu. Domyślny katalog wynikowy to `Artifacts\SingleCarryDiagnostics`.

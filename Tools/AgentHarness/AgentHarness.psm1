@@ -61,6 +61,58 @@ function Invoke-HarnessCommand {
     return $result
 }
 
+function ConvertFrom-HarnessUnityResponse {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)][string]$JsonText,
+        [Parameter(Mandatory=$true)][int]$ExitCode,
+        [Parameter(Mandatory=$true)][string[]]$CommandArguments
+    )
+    $payload = $JsonText | ConvertFrom-Json -ErrorAction Stop
+    if ($null -eq $payload) { throw 'Unity CLI returned JSON null.' }
+    if ($payload -is [System.Management.Automation.PSCustomObject] -and $payload.PSObject.Properties['success']) { return $payload }
+    $surface = [string]$CommandArguments[0]
+    if ($surface -notin @('command','script','console')) { return $payload }
+    # A direct error envelope must remain an error. Test completion payloads can legitimately
+    # accompany a non-zero CLI exit, so keep those payloads available to status consumers.
+    if ($payload -is [System.Management.Automation.PSCustomObject] -and
+        ($payload.PSObject.Properties['error'] -and -not $payload.PSObject.Properties['status'] -and
+         -not $payload.PSObject.Properties['entries'] -and -not $payload.PSObject.Properties['counts'])) {
+        return [pscustomobject]@{ success=$false; command=$surface; data=$null; errors=@($payload); warnings=@() }
+    }
+    return [pscustomobject]@{
+        success = ($ExitCode -eq 0)
+        command = $surface
+        data = [pscustomobject]@{ result = $payload }
+        errors = @()
+        warnings = @()
+    }
+}
+
+function Get-HarnessCurrentConsoleErrors {
+    [CmdletBinding()]
+    param([Parameter(Mandatory=$true)]$Response,[ValidateRange(1,60000)][int]$MaximumGroundTruthAgeMs=2000)
+    foreach ($field in @('entries','counts','groundTruth','dropped','returned')) {
+        if (-not $Response.PSObject.Properties[$field]) { throw "Unity Console response is missing '$field'." }
+    }
+    if ($Response.dropped) { throw 'Unity Console response reports dropped entries.' }
+    $truth=$Response.groundTruth
+    if (-not $truth -or -not $truth.PSObject.Properties['ageMs'] -or -not $truth.PSObject.Properties['compilationFailed'] -or -not $truth.PSObject.Properties['consoleErrors']) {
+        throw 'Unity Console ground truth is unavailable or malformed.'
+    }
+    if ([int]$truth.ageMs -gt $MaximumGroundTruthAgeMs) { throw "Unity Console ground truth is stale ($($truth.ageMs) ms)." }
+    if ($truth.compilationFailed) { throw 'Unity Editor reports script compilation failure.' }
+    $entries=@($Response.entries)
+    if ([int]$Response.returned -ne $entries.Count) { throw 'Unity Console returned count does not match entries.' }
+    $bufferCount=[int]$Response.counts.error
+    $currentCount=[int]$truth.consoleErrors
+    if ($currentCount -eq 0) { return @() }
+    if ($bufferCount -ne $currentCount -or $bufferCount -ne $entries.Count) {
+        throw "Unity Console sample cannot account for current errors (groundTruth=$currentCount, retained=$bufferCount, entries=$($entries.Count))."
+    }
+    return $entries
+}
+
 function ConvertTo-HarnessPathArray {
     param([object[]]$Paths)
 
@@ -357,4 +409,4 @@ function Update-HarnessCountBaselineEntries {
     return @($result | Sort-Object fingerprint)
 }
 
-Export-ModuleMember -Function Invoke-HarnessCommand, Get-HarnessGitSnapshot, Resolve-HarnessTier, New-HarnessStep, ConvertTo-HarnessConsoleText, Get-HarnessConsoleDiagnostics, Compare-HarnessCountBaseline, Update-HarnessCountBaselineEntries
+Export-ModuleMember -Function Invoke-HarnessCommand, ConvertFrom-HarnessUnityResponse, Get-HarnessCurrentConsoleErrors, Get-HarnessGitSnapshot, Resolve-HarnessTier, New-HarnessStep, ConvertTo-HarnessConsoleText, Get-HarnessConsoleDiagnostics, Compare-HarnessCountBaseline, Update-HarnessCountBaselineEntries

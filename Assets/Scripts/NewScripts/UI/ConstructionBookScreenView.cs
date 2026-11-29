@@ -8,6 +8,7 @@ using UnityEngine.UI;
 /// Full-screen construction book laid out after the Figma "Construction Book v2" spreads. The hierarchy is built in
 /// code inside a 1920x1080 design frame; every position below is in design pixels measured from the frame's top-left.
 /// </summary>
+[RequireComponent(typeof(Image))]
 public sealed class ConstructionBookScreenView : MonoBehaviour, IConstructionBookView
 {
     private static readonly Vector2 DesignSize = new Vector2(1920f, 1080f);

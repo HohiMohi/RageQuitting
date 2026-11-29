@@ -21,8 +21,8 @@ elseif (-not [System.IO.Path]::IsPathRooted($ArtifactDirectory)) { $ArtifactDire
 $ArtifactDirectory = [System.IO.Path]::GetFullPath($ArtifactDirectory)
 New-Item -ItemType Directory -Path $ArtifactDirectory -Force | Out-Null
 $reportPath = Join-Path $ArtifactDirectory 'unity-console-report.json'
-$stdout = Join-Path $ArtifactDirectory 'get-console-logs.stdout.txt'
-$stderr = Join-Path $ArtifactDirectory 'get-console-logs.stderr.txt'
+    $stdout = Join-Path $ArtifactDirectory 'console-get.stdout.txt'
+$stderr = Join-Path $ArtifactDirectory 'console-get.stderr.txt'
 $baselinePath = Join-Path $scriptDirectory 'unity-console-baseline.json'
 $unityCli = (Resolve-UnityCliPath)
 $report = [ordered]@{
@@ -52,21 +52,26 @@ try {
     $report.baseline.entries = @($baseline.diagnostics).Count
     $baselineOccurrences = 0; foreach ($entry in @($baseline.diagnostics)) { $baselineOccurrences += [int]$entry.count }; $report.baseline.occurrences = $baselineOccurrences
 
-    $execution = Invoke-HarnessCommand -FilePath $unityCli -Arguments @('command', 'get_console_logs', '--severity', 'error', '--limit', [string]$Limit, '--project-path', $projectRoot, '--format', 'json', '--no-banner') -StdOutPath $stdout -StdErrPath $stderr -WorkingDirectory $projectRoot
+    $consoleArgs = @('command', 'console', 'get', '--level', 'error', '--tail', [string]$Limit, '--project-path', $projectRoot, '--format', 'json', '--no-banner')
+    $execution = Invoke-HarnessCommand -FilePath $unityCli -Arguments $consoleArgs -StdOutPath $stdout -StdErrPath $stderr -WorkingDirectory $projectRoot
     $report.invocation.exitCode = $execution.exitCode
     if (-not $execution.available) { Complete-Console 'not_available' 3 @([string]$execution.error) }
     $text = Get-Content -LiteralPath $stdout -Raw -ErrorAction SilentlyContinue
     if ([string]::IsNullOrWhiteSpace($text)) { Complete-Console 'not_available' 3 @('Unity CLI returned empty stdout.') }
-    try { $envelope = $text | ConvertFrom-Json -ErrorAction Stop } catch { Complete-Console 'not_available' 3 @("Unity Console output could not be parsed: $($_.Exception.Message)") }
-    if ($execution.exitCode -ne 0 -or -not $envelope.success -or -not $envelope.data.result) { Complete-Console 'not_available' 3 @('Unity Console command was unsuccessful or returned no result.') }
-    $result = $envelope.data.result
-    foreach ($field in @('total', 'returned', 'logs')) { if (-not $result.PSObject.Properties[$field]) { Complete-Console 'failed' 1 @("Unity Console result is missing '$field'.") } }
-    $report.total = [int]$result.total; $report.returned = [int]$result.returned
-    $logCount = @($result.logs).Count
-    if ($report.returned -ne $logCount -or $report.total -lt $report.returned) { Complete-Console 'failed' 1 @("Unity Console result is incomplete or inconsistent (total=$($report.total), returned=$($report.returned), logs=$logCount).") }
-    $report.truncated = $report.total -ge $Limit -or $report.returned -ge $Limit
-    if ($report.truncated) { Complete-Console 'failed' 1 @("Unity Console sample may be truncated (total=$($report.total), returned=$($report.returned), limit=$Limit).") }
-    $current = @(Get-HarnessConsoleDiagnostics -ProjectRoot $projectRoot -Logs @($result.logs))
+    try { $envelope = ConvertFrom-HarnessUnityResponse -JsonText $text -ExitCode $execution.exitCode -CommandArguments $consoleArgs } catch { Complete-Console 'not_available' 3 @("Unity Console output could not be parsed: $($_.Exception.Message)") }
+    if (-not $envelope.data) { Complete-Console 'not_available' 3 @('Unity Console command returned no data.') }
+    $result = if ($envelope.data.PSObject.Properties['result']) { $envelope.data.result } else { $envelope.data }
+    foreach ($field in @('counts', 'entries', 'dropped', 'groundTruth', 'returned')) { if (-not $result.PSObject.Properties[$field]) { Complete-Console 'failed' 1 @("Unity Console result is missing '$field'.") } }
+    $counts = $result.counts
+    if (-not $counts -or -not $counts.PSObject.Properties['error']) { Complete-Console 'failed' 1 @('Unity Console result is missing counts.error.') }
+    $logs = @($result.entries)
+    $report.total = [int]$counts.error; $report.returned = $logs.Count
+    $report['groundTruth'] = $result.groundTruth
+    try { $logs = @(Get-HarnessCurrentConsoleErrors -Response $result) }
+    catch { Complete-Console 'failed' 1 @($_.Exception.Message) }
+    $report.truncated = [bool]$result.dropped -or ($report.returned -ge $Limit -and [int]$result.groundTruth.consoleErrors -gt 0)
+    if ($report.truncated) { Complete-Console 'failed' 1 @("Unity Console sample may be truncated (retainedErrors=$($report.total), returned=$($report.returned), limit=$Limit).") }
+    $current = @(Get-HarnessConsoleDiagnostics -ProjectRoot $projectRoot -Logs $logs)
     $comparison = Compare-HarnessCountBaseline -Current $current -Baseline @($baseline.diagnostics)
     $report.diagnostics.current = $current; $report.diagnostics.new = @($comparison.new); $report.diagnostics.resolved = @($comparison.resolved)
     if (-not $IgnoreBaselineRegression -and @($comparison.new).Count -gt 0) { Complete-Console 'failed' 1 @('Unity Console contains new or increased error diagnostics.') }

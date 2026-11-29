@@ -817,13 +817,13 @@ public sealed class BridgeDeckAreaV1StagePlayModeTests
         Component hudText = hudCanvas.AddComponent(Type.GetType("TMPro.TextMeshProUGUI, Unity.TextMeshPro", true));
         Set(actualHud, "componentInfoText", hudText);
         yield return null;
-        actualHud.GetType().GetMethod("Update", PrivateInstance).Invoke(actualHud, null);
+        actualHud.GetType().GetMethod("LateUpdate", PrivateInstance).Invoke(actualHud, null);
         string emptyTargetHudText = (string)hudText.GetType().GetProperty("text", PublicInstance).GetValue(hudText);
         Assert.That(playerInteraction.GetType().GetProperty("CurrentTarget", PublicInstance).GetValue(playerInteraction), Is.Null);
         Assert.That(emptyTargetHudText, Does.Contain("Covered:").And.Contain("Secured:").And.Contain("100 mm"),
             "The active-stage HUD must show separate covered/secured totals and the selected opening while the actual look target is empty.");
         Set(manager, "currentBridgeBuildingStageIndex", 0);
-        actualHud.GetType().GetMethod("Update", PrivateInstance).Invoke(actualHud, null);
+        actualHud.GetType().GetMethod("LateUpdate", PrivateInstance).Invoke(actualHud, null);
         Assert.That((string)hudText.GetType().GetProperty("text", PublicInstance).GetValue(hudText), Is.Empty,
             "The same empty-target HUD must hide area guidance before the stage activates.");
         SetDimensions(panels[1], 2500, 2400, 200, 2500, 1000);

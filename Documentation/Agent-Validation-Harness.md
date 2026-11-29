@@ -32,9 +32,35 @@ W Codex pierwsze wykonawcze wywołanie Unity CLI, harnessu lub preflightu urucho
 
 `Invoke-UnityCommand.ps1` przyjmuje argumenty jako tablicę `-UnityArguments`, dopina katalog projektu i JSON, a następnie zachowuje kod wyjścia Unity CLI. Nie ponawia automatycznie poleceń modyfikujących stan. Przykłady z innymi poleceniami stosuj tylko wtedy, gdy znasz ich skutek; przed uruchomieniem wrapper sprawdza, czy wskazany cel jest dokładnie chronionym projektem.
 
-Jeśli kanał CLI jest jeszcze osiągalny, naprawę można uruchomić poleceniem CLI `rq_repair_unity_connection`. Gdy CLI jest nieosiągalne, użyj jawnie menu Unity `Tools > Agent Harness > Repair Unity CLI Connection`. Naprawa publikuje ponownie wyłącznie deskryptor już działającego serwera Pipeline. Odmawia działania, gdy serwer jest zatrzymany, Editor jest w Play Mode lub zmienia tryb, trwa kompilacja/import albo działają testy. Nie restartuje Edytora, nie zmienia AutoTick, nie zapisuje scen ani assetów, nie aktualizuje pakietów i nie wstrzykuje tymczasowego kodu źródłowego. Dla zatrzymanego serwera użyj świadomie istniejącej komendy Unity `Window > Pipeline > Start Server`. Jeśli Editor jest w Safe Mode, najpierw napraw rzeczywisty błąd kompilacji, a następnie uruchom Editor ponownie.
+Lokalne, sprawdzone wersje to Unity CLI `1.1.0` i Pipeline `1.0.1`. Dawne polecenie naprawy `rq_repair_unity_connection` i menu publikacji zostały usunięte. Doctor jest tylko do odczytu: dla zatrzymanego serwera wskaże natywne Unity `Window > Pipeline > Start Server`; dla bezczynnego serwera można użyć `Stop Server`, a następnie `Start Server`. Ustawienia Edytora Pipeline znajdują się w `Edit > Project Settings > Pipeline > Editor`. Stary asset naprawczy jest ignorowany. Jeśli Editor jest w Safe Mode, napraw rzeczywisty błąd kompilacji i uruchom Editor ponownie.
+
+W CLI 1.1.0 bezpośrednie wywołanie `rq_check_scene_dirty` obsługuje `--path` i `--save_if_unchanged true` bez MCP. `unity command ... --format json` zwraca bezpośredni payload komendy; `unity status` nadal zwraca kopertę, a raporty harnessu zachowują swój schemat. Wbudowane grupy Pipeline obejmują `script recompile`, `console get`, `test run` i `test status`. Oba tryby testów działają asynchronicznie, a runner używa wyłącznej blokady dokładnego projektu.
+
+Po timeout lub niejednoznacznym starcie najpierw sprawdź status testów. Anuluj ręcznie tylko wtedy, gdy potwierdzono właściciela przebiegu. Nie zatrzymuj ani nie odrzucaj przebiegu automatycznie. Przywróć czysty stan scen dopiero po znanym stanie końcowym i stabilnym bezruchu Edytora.
 
 Weryfikacja połączenia wykazała poprawne działanie doctora i `rq_validation_context`; testowano też ponowną publikację deskryptora bez zatrzymywania serwera. Końcowy Fast dla partii kodu, ścisły i niefiltrowany, przeszedł: kod `0`, 11/11 kroków bez statusów innych niż `passed`, EditMode 219/219; raport: `Artifacts\Validation\20261028T165334Z-049a9981\summary.json`. Główny agent uruchomi osobny końcowy Fast po zmianach dokumentacji. Skupiony zestaw regresji PowerShell 5.1 uruchomiony przez głównego agenta zakończył się kodem `0`: `Tools\AgentHarness\Tests\UnityConnection.Tests.ps1`; podsumowanie sond: `Artifacts\UnityConnection_20261028\root-probes-summary.json`. Wcześniejszy Fast `20261028T165059Z-dcdbd574` zakończył się `not_available` (kod `3`): `console-baseline` nie mógł połączyć się z Pipeline na porcie 7801 mimo poprawnej kompilacji, a EditMode i quick validators nie miały wymaganych warunków wstępnych. Pomiędzy tym przebiegiem a końcowym Fast nie wykonano naprawy połączenia, więc przyczyna wcześniejszego braku połączenia pozostaje nieznana; końcowy sukces nie dowodzi, że ją ustalono. Nie testowano odzyskiwania po Safe Mode ani po zatrzymaniu serwera. Ta zmiana nie wprowadza zmian gameplayu i nie obejmowała PlayMode.
+
+## Diagnostyka niezapisanych zmian sceny
+
+`rq_check_scene_dirty` porównuje dokładne bajty zapisanej na dysku sceny z bieżącym stanem Edytora. Domyślnie sprawdza aktywną scenę; opcjonalne `path` wskazuje inną już załadowaną scenę pod `Assets`. Parametr `save_if_unchanged` domyślnie wynosi `false`. Z CLI można wykonać odczytową diagnozę.
+
+```powershell
+.\Tools\AgentHarness\Invoke-UnityCommand.ps1 -UnityArguments @('command','rq_check_scene_dirty','--format','json')
+```
+
+Zgodna para CLI/Pipeline obsługuje jawny zapis tylko wtedy, gdy scena jest `identical`. Dla aktywnej sceny użyj argumentów JSON `{"save_if_unchanged":true}`.
+
+```powershell
+.\Tools\AgentHarness\Invoke-UnityCommand.ps1 -UnityArguments @('command','rq_check_scene_dirty','--save_if_unchanged','true','--format','json')
+```
+
+CLI `1.1.0` bezpośrednio obsługuje parametry tej komendy, w tym `path` i `save_if_unchanged`.
+
+```powershell
+unity command rq_check_scene_dirty --path 'Assets/Scenes/MultiplayerStartScene.unity' --save_if_unchanged true --format json
+```
+
+Wywołaj narzędzie `rq_check_scene_dirty` dla aktywnej sceny z argumentami JSON `{"save_if_unchanged":true}`. Aby sprawdzić inną załadowaną scenę z katalogu `Assets`, przekaż opcjonalnie `path`, na przykład `{"path":"Assets/Scenes/MultiplayerStartScene.unity","save_if_unchanged":false}`. Agent odczytuje `data.result.status` z CLI albo wynik narzędzia z MCP. Statusy obejmują `clean`, gdy flaga dirty jest fałszywa, a bajty są równe; `identical`, gdy scena oznaczona jako niezapisana ma bajtowo identyczną zawartość jak plik na dysku; `different`, gdy zawartość się różni; `saved`, gdy identyczny stan został zapisany; `blocked`, gdy sprawdzenie lub zapis jest zablokowany; oraz `error`, gdy wystąpił błąd. Flaga dirty nie wskazuje, kto ani co wprowadziło zmianę. Dla scen YAML raport wskazuje zmienione dokumenty po fileID i pierwszą różniącą się linię. Dla scen binarnych lub rozbieżnych formatów podaje rozmiary i pozycję pierwszej różnicy bajtowej. To jawny krok przed ponowieniem runnera.
 
 ## Wybór tieru
 

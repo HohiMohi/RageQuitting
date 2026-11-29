@@ -5,12 +5,24 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.UI;
 
 public class ConstructionBookEditModeTests
 {
     private readonly List<UnityEngine.Object> created = new List<UnityEngine.Object>();
     [TearDown] public void TearDown() { foreach (UnityEngine.Object item in created) UnityEngine.Object.DestroyImmediate(item); created.Clear(); }
     private static Type T(string name) => Type.GetType(name + ", Assembly-CSharp", true);
+    [Test] public void ScreenViewRequiresImageAndKeepsOpaqueBackdrop()
+    {
+        GameObject go = new GameObject("ConstructionBook", typeof(RectTransform)); created.Add(go);
+        Component view = go.AddComponent(T("ConstructionBookScreenView"));
+        Image backdrop = go.GetComponent<Image>();
+        Assert.That(backdrop, Is.Not.Null);
+        view.GetType().GetMethod("Build").Invoke(view, null);
+        Color expected = (Color)T("ConstructionBookScreenTheme").GetField("Backdrop").GetValue(null);
+        Assert.That(backdrop.color, Is.EqualTo(expected));
+        Assert.That(backdrop.color.a, Is.EqualTo(1f));
+    }
     private ScriptableObject SO(string name) { ScriptableObject value=ScriptableObject.CreateInstance(T(name)); created.Add(value); return value; }
     [Test] public void RecipeResolutionCalculatesPerUnitAndTotal()
     {

@@ -72,7 +72,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 0cd44c1031e13a943bb63640046fad76, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: UnityEngine.UI::UnityEngine.UI.CanvasScaler
   m_UiScaleMode: 0
   m_ReferencePixelsPerUnit: 100
@@ -921,9 +921,66 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 3d44f95405394434f830a109dac02320, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::BaseResourceNew
+  ShowTopMostFoldoutHeaderGroup: 1
   baseResourceSO: {fileID: 0}
   resourceDurability: 0
   isPickedUp: 0
+  sharedCarryGroundLayerMask:
+    serializedVersion: 2
+    m_Bits: 4294967291
+  sharedCarryGroundRaycastUpOffset: 2
+  sharedCarryGroundRaycastDownDistance: 20
+  sharedCarryGroundClearance: 0.02
+  sharedCarryGroundVerticalFollowSpeed: 12
+  sharedCarryMaxVerticalPlacementDelta: 0.75
+--- !u!65 &1023935666134794376
+BoxCollider:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6061949036794205903}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_IsTrigger: 0
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 3
+  m_Size: {x: 1, y: 1, z: 1}
+  m_Center: {x: 0, y: 0.5, z: 0}
+--- !u!54 &3202944920606426928
+Rigidbody:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6061949036794205903}
+  serializedVersion: 5
+  m_Mass: 1
+  m_LinearDamping: 0.05
+  m_AngularDamping: 0.05
+  m_CenterOfMass: {x: 0, y: 0, z: 0}
+  m_InertiaTensor: {x: 1, y: 1, z: 1}
+  m_InertiaRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ImplicitCom: 1
+  m_ImplicitTensor: 1
+  m_UseGravity: 1
+  m_IsKinematic: 0
+  m_Interpolate: 0
+  m_Constraints: 0
+  m_CollisionDetection: 0
 --- !u!114 &6812937564109823441
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1005,7 +1062,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: c2c6e9f2d9dd5f8fad1e3b5f2b8c9da2, type: 3}
-  m_Name:
+  m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SharedCarryPhysicsBody
   profile: {fileID: 11400000, guid: e4e8fbf4f1f17a8fcf3d5d7e4e0b1c24, type: 2}
   defaultMass: 20
@@ -1014,6 +1071,9 @@ MonoBehaviour:
   defaultHorizontalConstraintSpring: 140
   defaultHorizontalConstraintDampingRatio: 1.05
   defaultMaxHorizontalConstraintForce: 650
+  defaultHorizontalConstraintDeadZone: 0.03
+  defaultHorizontalConstraintForceResponse: 18
+  defaultMaxHolderAnchorVelocity: 8
   defaultVerticalSupportSpring: 220
   defaultVerticalSupportDampingRatio: 1.1
   defaultMaxVerticalSupportForce: 1600
@@ -1021,54 +1081,8 @@ MonoBehaviour:
   defaultMaxVelocity: 6
   defaultMovementForce: 450
   defaultMovementDamper: 65
---- !u!65 &1023935666134794376
-BoxCollider:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6061949036794205903}
-  m_Material: {fileID: 0}
-  m_IncludeLayers:
-    serializedVersion: 2
-    m_Bits: 0
-  m_ExcludeLayers:
-    serializedVersion: 2
-    m_Bits: 0
-  m_LayerOverridePriority: 0
-  m_IsTrigger: 0
-  m_ProvidesContacts: 0
-  m_Enabled: 1
-  serializedVersion: 3
-  m_Size: {x: 1, y: 1, z: 1}
-  m_Center: {x: 0, y: 0.5, z: 0}
---- !u!54 &3202944920606426928
-Rigidbody:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 6061949036794205903}
-  serializedVersion: 5
-  m_Mass: 1
-  m_LinearDamping: 0.05
-  m_AngularDamping: 0.05
-  m_CenterOfMass: {x: 0, y: 0, z: 0}
-  m_InertiaTensor: {x: 1, y: 1, z: 1}
-  m_InertiaRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_IncludeLayers:
-    serializedVersion: 2
-    m_Bits: 0
-  m_ExcludeLayers:
-    serializedVersion: 2
-    m_Bits: 0
-  m_ImplicitCom: 1
-  m_ImplicitTensor: 1
-  m_UseGravity: 1
-  m_IsKinematic: 0
-  m_Interpolate: 0
-  m_Constraints: 0
-  m_CollisionDetection: 0
+  defaultMaxGripTorque: 250
+  defaultSharedCarryYawTorque: 60
 --- !u!1 &7174779254332600502
 GameObject:
   m_ObjectHideFlags: 0
@@ -1149,7 +1163,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &7932537129092792175
 RectTransform:
   m_ObjectHideFlags: 0
@@ -1216,7 +1230,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!224 &8942251451540687517
 RectTransform:
   m_ObjectHideFlags: 0

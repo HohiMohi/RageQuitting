@@ -3,12 +3,23 @@ $initialHadProject=Test-Path Env:UNITY_PROJECT_PATH;$initialProject=$env:UNITY_P
 $initialHadLocal=Test-Path Env:LOCALAPPDATA;$initialLocal=$env:LOCALAPPDATA
 $module=Join-Path $PSScriptRoot '..\UnityConnection.psm1'
 Import-Module $module -Force
+Import-Module (Join-Path $PSScriptRoot '..\AgentHarness.psm1') -Force
 $tempRoot=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
 $root=Join-Path $tempRoot ('rq-unity-' + [guid]::NewGuid().ToString('N'))
 $pipeline=Join-Path $root 'Library\Pipeline'
 New-Item -ItemType Directory -Force $pipeline,(Join-Path $root 'Assets'),(Join-Path $root 'Packages'),(Join-Path $root 'ProjectSettings') | Out-Null
 '{}'|Set-Content (Join-Path $root 'Packages\manifest.json');'m_EditorVersion: 6000.3.18f1'|Set-Content (Join-Path $root 'ProjectSettings\ProjectVersion.txt')
 function Assert([bool]$Condition,[string]$Message){if(-not $Condition){throw $Message}}
+ $compileResult=ConvertFrom-HarnessUnityResponse -JsonText '{"status":"completed","failed":false,"compilationFailed":false,"errors":[]}' -ExitCode 0 -CommandArguments @('command','script','recompile_status')
+ Assert ($compileResult.success -and $compileResult.data.result.status -eq 'completed' -and $compileResult.data.result.errors.Count -eq 0) 'Bare successful command payload with errors:[] was treated as an envelope error.'
+ $failedTests=ConvertFrom-HarnessUnityResponse -JsonText '{"status":"completed","summary":{"total":0,"passed":0,"failed":0,"skipped":0,"inconclusive":0},"results":[]}' -ExitCode 2 -CommandArguments @('command','test','status')
+ Assert (-not $failedTests.success -and $failedTests.data.result.status -eq 'completed' -and $failedTests.data.result.summary.total -eq 0) 'Nonzero test status discarded its full result payload.'
+ $consoleFixture=@{entries=@(@{message='old error'});returned=1;dropped=$false;counts=@{error=1};groundTruth=@{ageMs=250;compilationFailed=$false;consoleErrors=0}} | ConvertTo-Json -Depth 6 -Compress
+ $consolePayload=$consoleFixture|ConvertFrom-Json
+ Assert (@(Get-HarnessCurrentConsoleErrors -Response $consolePayload).Count -eq 0) 'Fresh zero-error ground truth did not reconcile retained historical console entries.'
+ $incompleteConsole=@{entries=@(@{message='current error'});returned=1;dropped=$false;counts=@{error=2};groundTruth=@{ageMs=250;compilationFailed=$false;consoleErrors=2}}|ConvertTo-Json -Depth 6 -Compress|ConvertFrom-Json
+ $incompleteRejected=$false;try{$null=Get-HarnessCurrentConsoleErrors -Response $incompleteConsole}catch{$incompleteRejected=$true}
+ Assert $incompleteRejected 'Incomplete nonzero console sample was not rejected.'
 try {
  $realLocal=[Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
  $env:LOCALAPPDATA='Z:\redirected\appdata'

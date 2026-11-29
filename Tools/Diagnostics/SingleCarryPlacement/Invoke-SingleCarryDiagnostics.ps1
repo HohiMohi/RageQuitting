@@ -4,12 +4,13 @@ Runs the fixed Single Carry diagnostics test suite with crash-recoverable define
 .DESCRIPTION
 Collect runs the two natural movement cases for each requested pair (default one pair). Verify runs
 the fixed nine-case PlayMode fixture and requires six diagnostic timelines. Restore consumes a
-recovery.json manifest. Tests are never automatically retried.
+recovery.json manifest. Tests are never automatically retried or cancelled; if test activity is
+active or unknown after timeout, leave restoration pending for an explicit idle Restore.
 
-Changing PlayerSettings is persisted with UnityEditor.AssetDatabase.SaveAssets(). This saves every
-dirty asset in the Editor. Pass -SaveDirtyAssets to acknowledge that side effect when dirty assets
-exist, and save your work before capture. Dirty/unsaved scenes are refused and are never saved by
-this script. An interrupted process can leave a pending recovery.json; run Restore explicitly.
+Diagnostics defines use the active saved Build Profile when one is available. Without a saved
+profile, pass -SaveDirtyAssets to use the legacy global PlayerSettings persistence path. Dirty project Assets and dirty or
+unsaved scenes are refused; imported and package objects do not count as project Assets. An
+interrupted process can leave a pending recovery.json; run Restore explicitly when idle.
 #>
 [CmdletBinding()]
 param(
@@ -45,6 +46,7 @@ $finalStatus = 'failed'
 $manifest = $null
 $manifestPath = $null
 $mutationStarted = $false
+$deferRestore = $false
 $errors = [Collections.Generic.List[string]]::new()
 $steps = [Collections.Generic.List[object]]::new()
 $pairResults = [Collections.Generic.List[object]]::new()
@@ -80,10 +82,11 @@ function Invoke-UnityJson([string]$Label,[string[]]$Arguments) {
     $err = Join-Path $dir ($prefix + '.stderr.txt')
     $call = Invoke-UnityConnectionCli -FilePath $cli -Arguments $Arguments -StdOutPath $out -StdErrPath $err -WorkingDirectory $projectRoot
     $obj = $null; $parseError = $null
-    try { $obj = Get-Content -LiteralPath $out -Raw | ConvertFrom-Json -ErrorAction Stop }
+    try { $obj = ConvertFrom-HarnessUnityResponse -JsonText (Get-Content -LiteralPath $out -Raw) -ExitCode $call.exitCode -CommandArguments $Arguments }
     catch { $parseError = $_.Exception.Message }
     $steps.Add([ordered]@{ name=$Label; exitCode=$call.exitCode; available=$call.available; stdout=$out; stderr=$err; parseError=$parseError })
-    if (-not $call.available -or $call.exitCode -ne 0 -or $parseError -or -not $obj -or -not $obj.success) {
+    $hasResult = $obj -and $obj.data -and $obj.data.PSObject.Properties['result']
+    if (-not $call.available -or $parseError -or -not $obj -or ($call.exitCode -ne 0 -and -not $hasResult) -or (-not $obj.success -and -not $hasResult)) {
         throw "Unity command '$Label' failed or returned invalid JSON. See $out and $err"
     }
     return $obj
@@ -100,7 +103,7 @@ function Assert-WindowsMonoPathBudget([string]$Directory) {
 
 function Get-ReadyEditorPid([string]$Label) {
     $status=Invoke-UnityJson $Label @('status','--project-path',$projectRoot,'--format','json','--no-banner')
-    $items=if($status.data.instances){@($status.data.instances)}else{@($status.data)}
+    $items=if($status.data.instances){@($status.data.instances)}elseif($status.data.items){@($status.data.items)}else{@($status.data)}
     foreach($item in $items){
         $path=''
         if($item.PSObject.Properties['projectPath'] -and $item.projectPath){$path=[string]$item.projectPath}
@@ -121,20 +124,27 @@ function Write-PartialIndex([string]$Status) {
 function Invoke-Eval([string]$Label,[string]$Code) {
     $file = Join-Path (Split-Path -Parent $manifestPath) ($Label + '.cs')
     Set-Content -LiteralPath $file -Value $Code -Encoding UTF8
-    $obj = Invoke-UnityJson $Label @('command','eval_file','--file',$file,'--timeout','30','--project-path',$projectRoot,'--format','json','--no-banner')
-    $wrapper = $obj.data.result
-    if ($wrapper -is [string]) { $wrapper = $wrapper | ConvertFrom-Json -ErrorAction Stop }
-    if ($wrapper.PSObject.Properties['success'] -and -not $wrapper.success) { throw "Editor evaluation '$Label' failed: $($wrapper.error)" }
-    if (-not $wrapper.PSObject.Properties['result']) { throw "Editor evaluation '$Label' omitted its result." }
-    return $wrapper.result
+    $obj = Invoke-UnityJson $Label @('command','script','eval','--file',$file,'--timeout','30','--project-path',$projectRoot,'--format','json','--no-banner')
+    if (-not $obj.data -or -not $obj.data.PSObject.Properties['result']) { throw "Editor evaluation '$Label' omitted its direct result." }
+    return $obj.data.result
+}
+
+function Get-ConfirmedTestRunState {
+    try {
+        $call=Invoke-UnityJson 'test-run-state-check' @('command','rq_validation_context','--project-path',$projectRoot,'--format','json','--no-banner')
+        $context=$call.data.result
+        if ($context -and $context.PSObject.Properties['testRunState'] -and $context.projectPath -eq $projectRoot) { return [string]$context.testRunState }
+    } catch { }
+    return 'unknown'
 }
 
 function Assert-NoEditorErrors([string]$Label) {
-    $obj=Invoke-UnityJson $Label @('command','get_console_logs','--severity','error','--limit','1000','--project-path',$projectRoot,'--format','json','--no-banner')
-    $result=$obj.data.result
-    if ($result -is [string]) { $result=$result | ConvertFrom-Json -ErrorAction Stop }
-    if ($result.total -gt 0 -or @($result.logs).Count -gt 0) {
-        throw "Unity Console reports $($result.total) error entries at $Label; details are in the saved CLI response."
+    $obj=Invoke-UnityJson $Label @('command','console','get','--level','error','--tail','1000','--project-path',$projectRoot,'--format','json','--no-banner')
+    $result=if($obj.data.PSObject.Properties['result']){$obj.data.result}else{$obj.data}
+    try { $entries=@(Get-HarnessCurrentConsoleErrors -Response $result) }
+    catch { throw "Unity Console sample is incomplete at ${Label}: $($_.Exception.Message)" }
+    if ($entries.Count -gt 0) {
+        throw "Unity Console reports $($entries.Count) current error entries at $Label; details are in the saved CLI response."
     }
     return $result
 }
@@ -161,23 +171,26 @@ function Wait-Editor([bool]$WantDiagnostics,[int]$Seconds = 150) {
 var group = UnityEditor.BuildPipeline.GetBuildTargetGroup(UnityEditor.EditorUserBuildSettings.activeBuildTarget);
 var target = UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(group);
 var defs = UnityEditor.PlayerSettings.GetScriptingDefineSymbols(target);
-var on = System.Array.Exists(defs.Split(';'), x => x == "$symbol");
+var profile = UnityEditor.Build.Profile.BuildProfile.GetActiveBuildProfile();
+var on = System.Array.Exists(defs.Split(';'), x => x == "$symbol") ||
+    (profile != null && profile.scriptingDefines != null && System.Array.IndexOf(profile.scriptingDefines, "$symbol") >= 0);
 System.Reflection.Assembly asm = null;
 foreach (var candidate in System.AppDomain.CurrentDomain.GetAssemblies())
     if (candidate.GetName().Name == "Assembly-CSharp") { asm = candidate; break; }
 var recorder = asm != null && asm.GetType("SingleCarryStateDivergenceTrace") != null;
-return new { defines = defs, diagnostics = on, recorder = recorder, targetName = target.TargetName, targetGroup = group.ToString(),
+return new { defines = defs, diagnostics = on, recorder = recorder, targetName = target.TargetName, targetGroup = group.ToString(), profilePath = profile == null ? "" : UnityEditor.AssetDatabase.GetAssetPath(profile), profileGuid = profile == null ? "" : UnityEditor.AssetDatabase.AssetPathToGUID(UnityEditor.AssetDatabase.GetAssetPath(profile)),
  compiling = UnityEditor.EditorApplication.isCompiling, updating = UnityEditor.EditorApplication.isUpdating,
  playing = UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode };
 "@
             $last = $state
             if ($manifest -and $state.targetName -ne $manifest.targetName) { throw "Active build target changed from $($manifest.targetName) to $($state.targetName) during the run." }
-            $compileCall = Invoke-UnityJson 'recompile-status-poll' @('command','recompile_status','--project-path',$projectRoot,'--format','json','--no-banner')
-            $compileState = $compileCall.data.result
+            if ($manifest -and $manifest.persistenceTarget -eq 'build-profile' -and ($state.profilePath -ne $manifest.profilePath -or $state.profileGuid -ne $manifest.profileGuid)) { throw 'The active Build Profile changed during the diagnostics run.' }
+            $compileCall = Invoke-UnityJson 'recompile-status-poll' @('command','script','recompile_status','--project-path',$projectRoot,'--format','json','--no-banner')
+            $compileState = if($compileCall.data.PSObject.Properties['result']){$compileCall.data.result}else{$compileCall.data}
             if ($compileState -is [string]) { $compileState = $compileState | ConvertFrom-Json -ErrorAction Stop }
             if (-not $state.compiling -and -not $state.updating -and -not $state.playing -and
                 [bool]$state.diagnostics -eq $WantDiagnostics -and [bool]$state.recorder -eq $WantDiagnostics -and
-                $compileState.status -eq 'completed' -and -not $compileState.failed -and @($compileState.errors).Count -eq 0) { return $state }
+                $compileState.status -in @('completed','up_to_date') -and -not $compileState.failed -and -not $compileState.compilationFailed -and @($compileState.errors).Count -eq 0) { return $state }
         } catch {
             # Domain reload can briefly sever the authenticated connection. The bounded poll is safe;
             # it only reads state and never repeats a test invocation.
@@ -188,6 +201,20 @@ return new { defines = defs, diagnostics = on, recorder = recorder, targetName =
 }
 
 function Get-DiskDiagnosticsDefine([string]$TargetName) {
+    if ($manifest -and $manifest.persistenceTarget -eq 'build-profile' -and -not $manifest.diagnosticsAlreadyGlobal) {
+        $profilePath = Join-Path $projectRoot ([string]$manifest.profilePath)
+        $raw = Get-Content -LiteralPath $profilePath -Raw
+        $key = [regex]::Match($raw,'(?m)^  m_ScriptingDefines:\s*(\[\])?\s*$')
+        if (-not $key.Success) { return $null }
+        if ($key.Groups[1].Success) { return $false }
+        $inList = $false
+        foreach ($line in ($raw -split "`r?`n")) {
+            if ($line -match '^  m_ScriptingDefines:\s*$') { $inList = $true; continue }
+            if ($inList -and $line -match ('^\s{2,4}-\s*' + [regex]::Escape($symbol) + '\s*$')) { return $true }
+            if ($inList -and $line -match '^  \S' -and $line -notmatch '^  -\s') { break }
+        }
+        return $false
+    }
     $raw = Get-Content -LiteralPath $settingsPath -Raw
     $inside = $false
     foreach ($line in ($raw -split "`r?`n")) {
@@ -202,42 +229,83 @@ function Get-DiskDiagnosticsDefine([string]$TargetName) {
 
 function Restore-Settings {
     if (-not $manifest) { return }
+    if (-not $manifest.settingsCaptured -or -not $manifest.mutationAttempted) {
+        $steps.Add([ordered]@{name='recovery-no-mutation';restored=$true;reason='Manifest confirms diagnostics settings were not mutated.'})
+        return
+    }
+    if ((Get-ConfirmedTestRunState) -ne 'idle') { throw 'Unity test activity is running or unknown; refusing to restore PlayerSettings until a confirmed idle state.' }
+    $expectedProfileDefines = @($manifest.profileInitialDefines)
+    if ($manifest.persistenceTarget -eq 'build-profile' -and $manifest.introducedDiagnostics -and $expectedProfileDefines -notcontains $symbol) { $expectedProfileDefines += $symbol }
     $restoreCode = @"
 var dirtyCount = 0;
-foreach (var obj in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Object>()) if (UnityEditor.EditorUtility.IsDirty(obj)) dirtyCount++;
-if (dirtyCount > 0 && $($SaveDirtyAssets.ToString().ToLowerInvariant()) == false)
-    throw new System.InvalidOperationException("Editor has dirty assets. Re-run with -SaveDirtyAssets to acknowledge AssetDatabase.SaveAssets() saves them.");
+foreach (var obj in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Object>()) if (UnityEditor.EditorUtility.IsDirty(obj)) {
+    var path = UnityEditor.AssetDatabase.GetAssetPath(obj);
+    if (UnityEditor.EditorUtility.IsPersistent(obj) && UnityEditor.AssetDatabase.IsNativeAsset(obj) && !System.String.IsNullOrEmpty(path) && path.StartsWith("Assets/", System.StringComparison.Ordinal)) dirtyCount++;
+}
+if (dirtyCount > 0 && ("$([string]$manifest.persistenceTarget)" == "build-profile" || $($SaveDirtyAssets.ToString().ToLowerInvariant()) == false))
+    throw new System.InvalidOperationException("Editor has dirty project Assets; refusing to persist settings.");
 var group = UnityEditor.BuildTargetGroup.$($manifest.targetGroup);
 var target = UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(group);
+var settings = System.Linq.Enumerable.Single(
+    System.Linq.Enumerable.OfType<UnityEditor.PlayerSettings>(UnityEditor.AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset")));
 var current = UnityEditor.PlayerSettings.GetScriptingDefineSymbols(target);
 var parts = new System.Collections.Generic.List<string>(current.Split(new[]{';'}, System.StringSplitOptions.RemoveEmptyEntries));
-string initial = $(ConvertTo-CSharpLiteral ([string]$manifest.initialDefines));
-var introduced = $($manifest.introducedDiagnostics.ToString().ToLowerInvariant());
-if (introduced) parts.RemoveAll(x => x == "$symbol");
-else if (System.Array.IndexOf(initial.Split(';'), "$symbol") >= 0 && !parts.Contains("$symbol")) parts.Add("$symbol");
-var restored = String.Join(";", parts);
-UnityEditor.PlayerSettings.SetScriptingDefineSymbols(target, restored);
+UnityEditor.Build.Profile.BuildProfile profile = null;
+if ("$([string]$manifest.persistenceTarget)" == "build-profile") {
+    profile = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.Build.Profile.BuildProfile>($(ConvertTo-CSharpLiteral ([string]$manifest.profilePath)));
+    if (profile == null || UnityEditor.Build.Profile.BuildProfile.GetActiveBuildProfile() != profile || UnityEditor.AssetDatabase.AssetPathToGUID($(ConvertTo-CSharpLiteral ([string]$manifest.profilePath))) != $(ConvertTo-CSharpLiteral ([string]$manifest.profileGuid))) throw new System.InvalidOperationException("The saved diagnostics Build Profile is missing, replaced, or is no longer active.");
+    string[] originalDefines = new string[] { $(@($manifest.profileInitialDefines | ForEach-Object { ConvertTo-CSharpLiteral ([string]$_) }) -join ',') };
+    var currentProfileDefines = profile.scriptingDefines ?? new string[0];
+    var serialized = new UnityEditor.SerializedObject(profile);
+    var hasDefines = serialized.FindProperty("m_HasScriptingDefines");
+    bool currentHasDefines = hasDefines != null && hasDefines.boolValue;
+    if ($($manifest.introducedDiagnostics.ToString().ToLowerInvariant())) {
+        string[] expectedDefines = new string[] { $(@($expectedProfileDefines | ForEach-Object { ConvertTo-CSharpLiteral ([string]$_) }) -join ',') };
+        if (System.Linq.Enumerable.SequenceEqual(currentProfileDefines, originalDefines) && currentHasDefines == $($manifest.profileInitialHasScriptingDefines.ToString().ToLowerInvariant())) { }
+        else if (System.Linq.Enumerable.SequenceEqual(currentProfileDefines, expectedDefines) && currentHasDefines) {
+            profile.scriptingDefines = originalDefines;
+            serialized = new UnityEditor.SerializedObject(profile);
+            hasDefines = serialized.FindProperty("m_HasScriptingDefines");
+            if (hasDefines != null) { hasDefines.boolValue = $($manifest.profileInitialHasScriptingDefines.ToString().ToLowerInvariant()); serialized.ApplyModifiedPropertiesWithoutUndo(); }
+            UnityEditor.EditorUtility.SetDirty(profile);
+            UnityEditor.AssetDatabase.SaveAssetIfDirty(profile);
+        } else throw new System.InvalidOperationException("The diagnostics Build Profile keywords or override flag changed independently; refusing to overwrite them.");
+    } else if (!System.Linq.Enumerable.SequenceEqual(currentProfileDefines, originalDefines) || currentHasDefines != $($manifest.profileInitialHasScriptingDefines.ToString().ToLowerInvariant())) {
+        throw new System.InvalidOperationException("The Build Profile changed independently; refusing to overwrite it.");
+    }
+} else {
+    string initial = $(ConvertTo-CSharpLiteral ([string]$manifest.initialDefines));
+    var introduced = $($manifest.introducedDiagnostics.ToString().ToLowerInvariant());
+    if (introduced) parts.RemoveAll(x => x == "$symbol");
+    else if (System.Array.IndexOf(initial.Split(';'), "$symbol") >= 0 && !parts.Contains("$symbol")) parts.Add("$symbol");
+    UnityEditor.PlayerSettings.SetScriptingDefineSymbols(target, String.Join(";", parts));
+    UnityEditor.EditorUtility.SetDirty(settings);
+    if ($($SaveDirtyAssets.ToString().ToLowerInvariant())) UnityEditor.AssetDatabase.SaveAssets(); else UnityEditor.AssetDatabase.SaveAssetIfDirty(settings);
+}
 string oldEnv = $(ConvertTo-CSharpLiteral $manifest.initialTraceDirectory);
 string[] ownedEnvValues = new string[] { $(@($manifest.ownedTraceDirectories | ForEach-Object { ConvertTo-CSharpLiteral ([string]$_) }) -join ',') };
 string currentEnv = System.Environment.GetEnvironmentVariable("SINGLE_CARRY_TRACE_DIRECTORY", System.EnvironmentVariableTarget.Process);
 if (System.Array.IndexOf(ownedEnvValues, currentEnv) >= 0)
     System.Environment.SetEnvironmentVariable("SINGLE_CARRY_TRACE_DIRECTORY", oldEnv, System.EnvironmentVariableTarget.Process);
-UnityEditor.AssetDatabase.SaveAssets();
 return new { defines = UnityEditor.PlayerSettings.GetScriptingDefineSymbols(target),
  traceDirectory = System.Environment.GetEnvironmentVariable("SINGLE_CARRY_TRACE_DIRECTORY", System.EnvironmentVariableTarget.Process) };
 "@
     $state = Invoke-Eval 'restore-settings' $restoreCode
-    $WantDiagnostics = $manifest.initialDefines.Split(';') -contains $symbol
+    $WantDiagnostics = if ($manifest.persistenceTarget -eq 'build-profile') { [bool]$manifest.diagnosticsAlreadyGlobal -or (@($manifest.profileInitialDefines) -contains $symbol) } else { $manifest.initialDefines.Split(';') -contains $symbol }
     $null = Wait-Editor $WantDiagnostics
     $disk = Get-DiskDiagnosticsDefine ([string]$manifest.targetName)
     $steps.Add([ordered]@{name='disk-settings-check';diagnosticsDefinePresent=$disk;memoryDefines=$state.defines})
-    if ($disk -ne $WantDiagnostics) { throw "Serialized ProjectSettings still disagrees with the intended diagnostics symbol state: expected $WantDiagnostics, found $disk." }
+    if ($disk -ne $WantDiagnostics) { throw "Serialized settings still disagree with the intended diagnostics symbol state: expected $WantDiagnostics, found $disk." }
     $envRestored = $state.traceDirectory -ceq $manifest.initialTraceDirectory
     $steps.Add([ordered]@{name='editor-environment-check';restored=$envRestored;current=$state.traceDirectory;expected=$manifest.initialTraceDirectory})
     if (-not $envRestored -and $state.traceDirectory -cne $manifest.ownedTraceDirectory) {
         $errors.Add('Editor trace-directory environment changed independently; preserved the newer value during cleanup.')
     }
-    $null=Assert-NoEditorErrors 'console-errors-after-restore'
+    if ($manifest.persistenceTarget -eq 'build-profile') {
+        $profileFile = Join-Path $projectRoot ([string]$manifest.profilePath)
+        $profileHash = (Get-FileHash -LiteralPath $profileFile -Algorithm SHA256).Hash
+        $steps.Add([ordered]@{name='build-profile-restoration-check';path=$manifest.profilePath;sha256=$profileHash;expectedSha256=$manifest.profileInitialSha256;exactBytesRestored=($profileHash -ceq $manifest.profileInitialSha256)})
+    }
 }
 
 function Validate-RunTraces([string]$Dir,[string]$ExpectedCase,[int]$ExpectedCount) {
@@ -277,8 +345,14 @@ try {
         if (-not $RecoveryManifest) { throw 'Restore requires -RecoveryManifest <path>.' }
         $manifestPath = [IO.Path]::GetFullPath($RecoveryManifest)
         $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+        if (-not $manifest.PSObject.Properties['persistenceTarget']) { $manifest | Add-Member -NotePropertyName persistenceTarget -NotePropertyValue 'global-player-settings' }
+        if (-not $manifest.PSObject.Properties['diagnosticsAlreadyGlobal']) { $manifest | Add-Member -NotePropertyName diagnosticsAlreadyGlobal -NotePropertyValue $false }
+        if (-not $manifest.PSObject.Properties['profileGuid']) { $manifest | Add-Member -NotePropertyName profileGuid -NotePropertyValue '' }
+        if (-not $manifest.PSObject.Properties['profileInitialDefines']) { $manifest | Add-Member -NotePropertyName profileInitialDefines -NotePropertyValue @() }
+        if (-not $manifest.PSObject.Properties['profileInitialHasScriptingDefines']) { $manifest | Add-Member -NotePropertyName profileInitialHasScriptingDefines -NotePropertyValue $false }
+        if (-not $manifest.PSObject.Properties['profileInitialSha256']) { $manifest | Add-Member -NotePropertyName profileInitialSha256 -NotePropertyValue '' }
         if ([IO.Path]::GetFullPath($manifest.projectRoot) -ne $projectRoot) { throw 'Recovery manifest projectRoot does not match this script project.' }
-        if (-not $SaveDirtyAssets) { throw 'Restore writes PlayerSettings through AssetDatabase.SaveAssets(); pass -SaveDirtyAssets to acknowledge that all dirty assets are saved.' }
+        if ((Get-ConfirmedTestRunState) -ne 'idle') { throw 'Unity test activity is running or unknown; refusing to restore settings until confirmed idle.' }
         New-Item -ItemType Directory -Path (Split-Path -Parent $lockPath) -Force | Out-Null
         $lockStream = [IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)
         $lockStream.SetLength(0)
@@ -298,7 +372,7 @@ try {
         }
         New-Item -ItemType Directory -Path $runRoot -Force | Out-Null
         $manifestPath = Join-Path $runRoot 'recovery.json'
-        $manifest = [ordered]@{ schemaVersion=1; runId=$runId; runStatus='prepared'; restorationStatus='not-started'; settingsCaptured=$false; mutationAttempted=$false; projectRoot=$projectRoot; editorPid=$null; target=$null; targetGroup=$null; targetName=$null; initialDefines=$null; introducedDiagnostics=$null; initialTraceDirectory=$null; ownedTraceDirectory=$null; ownedTraceDirectories=@(); saveAssetsInvoked=$false; runRoot=$runRoot; createdAtUtc=$started.ToString('o'); lastUpdatedAtUtc=$started.ToString('o') }
+        $manifest = [ordered]@{ schemaVersion=1; runId=$runId; runStatus='prepared'; restorationStatus='not-started'; settingsCaptured=$false; mutationAttempted=$false; projectRoot=$projectRoot; editorPid=$null; target=$null; targetGroup=$null; targetName=$null; initialDefines=$null; introducedDiagnostics=$null; persistenceTarget=$null; diagnosticsAlreadyGlobal=$false; profilePath=$null; profileGuid=$null; profileInitialSha256=$null; profileInitialDefines=@(); profileInitialHasScriptingDefines=$false; buildProfileSaveIfDirtyInvoked=$false; playerSettingsSaveIfDirtyInvoked=$false; initialTraceDirectory=$null; ownedTraceDirectory=$null; ownedTraceDirectories=@(); saveAssetsInvoked=$false; runRoot=$runRoot; createdAtUtc=$started.ToString('o'); lastUpdatedAtUtc=$started.ToString('o') }
         $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
         New-Item -ItemType Directory -Path (Split-Path -Parent $lockPath) -Force | Out-Null
         try { $lockStream = [IO.File]::Open($lockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
@@ -310,12 +384,12 @@ try {
         $ctx = Invoke-UnityJson 'validation-context' @('command','rq_validation_context','--project-path',$projectRoot,'--format','json','--no-banner')
         $context = $ctx.data.result
         if ($context -is [string]) { $context = $context | ConvertFrom-Json }
-        if ($context.projectPath -ne $projectRoot -or $context.isCompiling -or $context.isUpdating -or $context.isPlaying -or $context.isPlayingOrWillChangePlaymode -or $context.playModeState -ne 'Editing') { throw 'Editor project identity or idle-state precondition failed.' }
+        if ($context.projectPath -ne $projectRoot -or $context.isCompiling -or $context.isUpdating -or $context.isPlaying -or $context.isPlayingOrWillChangePlaymode -or $context.playModeState -ne 'Editing' -or $context.testRunState -ne 'idle') { throw 'Editor project identity, idle-state, or test-activity precondition failed.' }
         if (@($context.openScenes | Where-Object { $_.isDirty -or -not $_.path }).Count -gt 0) { throw 'Open scenes are dirty or unsaved; refusing to save or discard them.' }
-        $testStatus=Invoke-UnityJson 'test-status-before-enable' @('command','test_status','--project-path',$projectRoot,'--format','json','--no-banner')
+        $testStatus=Invoke-UnityJson 'test-status-before-enable' @('command','test','status','--detail','full','--project-path',$projectRoot,'--format','json','--no-banner')
         $testState=$testStatus.data.result
         if($testState -is [string]){$testState=$testState|ConvertFrom-Json -ErrorAction Stop}
-        if($testState.status -eq 'running'){throw 'Another Unity test run is already active; refusing to change diagnostics settings.'}
+        if($context.testRunState -ne 'idle' -or $testState.status -eq 'running'){throw 'Another Unity test run is active or test activity is unknown; refusing to change diagnostics settings.'}
         $null=Assert-NoEditorErrors 'console-errors-before-enable'
         $editorPid = Get-ReadyEditorPid 'editor-status'
         if (-not $editorPid) { throw 'Could not identify a ready Editor PID for the project.' }
@@ -323,23 +397,50 @@ try {
         $snapshot = Invoke-Eval 'initial-settings' @"
 var group = UnityEditor.BuildPipeline.GetBuildTargetGroup(UnityEditor.EditorUserBuildSettings.activeBuildTarget);
 var target = UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(group);
-var dirty = 0;
-foreach (var obj in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Object>()) if (UnityEditor.EditorUtility.IsDirty(obj)) dirty++;
-return new { defines = UnityEditor.PlayerSettings.GetScriptingDefineSymbols(target), env = System.Environment.GetEnvironmentVariable("SINGLE_CARRY_TRACE_DIRECTORY", System.EnvironmentVariableTarget.Process), target = target.TargetName, targetGroup = group.ToString(), dirtyAssetObjectCount = dirty };
+var dirty = 0; var totalDirty = 0; var playerSettingsDirty = false;
+foreach (var obj in UnityEngine.Resources.FindObjectsOfTypeAll<UnityEngine.Object>()) if (UnityEditor.EditorUtility.IsDirty(obj)) {
+    totalDirty++;
+    var assetPath = UnityEditor.AssetDatabase.GetAssetPath(obj);
+    if (UnityEditor.EditorUtility.IsPersistent(obj) && UnityEditor.AssetDatabase.IsNativeAsset(obj) && !System.String.IsNullOrEmpty(assetPath) && assetPath.StartsWith("Assets/", System.StringComparison.Ordinal)) dirty++;
+    if (assetPath == "ProjectSettings/ProjectSettings.asset") playerSettingsDirty = true;
+}
+var profile = UnityEditor.Build.Profile.BuildProfile.GetActiveBuildProfile();
+var profilePath = profile == null ? "" : UnityEditor.AssetDatabase.GetAssetPath(profile);
+var profileDefines = profile == null ? new string[0] : profile.scriptingDefines;
+var profileSerialized = profile == null ? null : new UnityEditor.SerializedObject(profile);
+var hasDefinesProperty = profileSerialized == null ? null : profileSerialized.FindProperty("m_HasScriptingDefines");
+return new { defines = UnityEditor.PlayerSettings.GetScriptingDefineSymbols(target), env = System.Environment.GetEnvironmentVariable("SINGLE_CARRY_TRACE_DIRECTORY", System.EnvironmentVariableTarget.Process), target = target.TargetName, targetGroup = group.ToString(), dirtyAssetObjectCount = dirty, totalDirtyObjectCount = totalDirty, playerSettingsDirty = playerSettingsDirty, profilePath = profilePath, profileGuid = System.String.IsNullOrEmpty(profilePath) ? "" : UnityEditor.AssetDatabase.AssetPathToGUID(profilePath), profileDefines = profileDefines, profileHasScriptingDefines = hasDefinesProperty != null && hasDefinesProperty.boolValue, profileDirty = profile != null && UnityEditor.EditorUtility.IsDirty(profile) };
 "@
         $manifest.initialDefines = [string]$snapshot.defines
+        $savedProfile = [string]$snapshot.profilePath
+        if ($savedProfile -and $savedProfile.StartsWith('Assets/',[StringComparison]::Ordinal) -and $savedProfile.EndsWith('.asset',[StringComparison]::OrdinalIgnoreCase) -and $snapshot.profileGuid) {
+            if ($snapshot.profileDirty) { throw 'The active Build Profile has unsaved changes; refusing to persist diagnostics into it.' }
+            $manifest.persistenceTarget = 'build-profile'
+            $manifest.profilePath = $savedProfile
+            $manifest.profileGuid = [string]$snapshot.profileGuid
+            $manifest.profileInitialSha256 = (Get-FileHash -LiteralPath (Join-Path $projectRoot $savedProfile) -Algorithm SHA256).Hash
+            $manifest.profileInitialDefines = @($snapshot.profileDefines)
+            $manifest.profileInitialHasScriptingDefines = [bool]$snapshot.profileHasScriptingDefines
+            $manifest.diagnosticsAlreadyGlobal = @($snapshot.defines.Split(';')) -contains $symbol
+            $manifest.introducedDiagnostics = -not $manifest.diagnosticsAlreadyGlobal -and -not (@($snapshot.profileDefines) -contains $symbol)
+        } elseif (-not $SaveDirtyAssets) {
+            throw 'No saved active Build Profile is available. Pass -SaveDirtyAssets to use the legacy global PlayerSettings save path.'
+        } else { $manifest.persistenceTarget = 'global-player-settings' }
         $manifest.settingsCaptured = $true
         $manifest.initialTraceDirectory = $snapshot.env
         $manifest.targetName = [string]$snapshot.target
         $manifest.targetGroup = [string]$snapshot.targetGroup
         $manifest.target = [string]$snapshot.target
-        $manifest.introducedDiagnostics = -not (@($snapshot.defines.Split(';')) -contains $symbol)
+        if ($manifest.persistenceTarget -eq 'global-player-settings') { $manifest.introducedDiagnostics = -not (@($snapshot.defines.Split(';')) -contains $symbol) }
         $manifest.dirtyAssetObjectCountBeforeSave = [int]$snapshot.dirtyAssetObjectCount
+        $manifest.totalDirtyObjectCountBeforeSave = [int]$snapshot.totalDirtyObjectCount
+        $manifest.playerSettingsDirtyBeforeSave = [bool]$snapshot.playerSettingsDirty
         $manifest.saveAssetsInvoked = $false
         $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
-        if ($snapshot.dirtyAssetObjectCount -gt 0 -and -not $SaveDirtyAssets) {
-            throw "Editor has $($snapshot.dirtyAssetObjectCount) dirty assets. Save your work first or pass -SaveDirtyAssets to acknowledge that Unity AssetDatabase.SaveAssets() saves all dirty assets."
+        if ($snapshot.dirtyAssetObjectCount -gt 0 -and ($manifest.persistenceTarget -eq 'build-profile' -or -not $SaveDirtyAssets)) {
+            throw "Editor has $($snapshot.dirtyAssetObjectCount) dirty project Assets; refusing to persist settings."
         }
+        if ($snapshot.playerSettingsDirty -and $manifest.persistenceTarget -eq 'global-player-settings') { throw 'ProjectSettings.asset already contains unsaved changes; refusing to persist settings.' }
         $desired = @($snapshot.defines.Split(';') | Where-Object { $_ })
         if ($desired -notcontains $symbol) { $desired += $symbol }
         $traceDir = Join-Path $runRoot 'Traces'
@@ -349,18 +450,50 @@ return new { defines = UnityEditor.PlayerSettings.GetScriptingDefineSymbols(targ
         $manifest.runStatus = 'enabling'
         $manifest.mutationAttempted = $true
         $manifest.restorationStatus='pending'
-        $manifest.saveAssetsInvoked = $true
+        $manifest.saveAssetsInvoked = [bool]($SaveDirtyAssets -and $manifest.persistenceTarget -eq 'global-player-settings')
+        $manifest.playerSettingsSaveIfDirtyInvoked = [bool]($manifest.persistenceTarget -eq 'global-player-settings' -and -not $SaveDirtyAssets)
+        $manifest.buildProfileSaveIfDirtyInvoked = $false
         $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
         $mutationStarted = $true
         $setCode = @"
 var group = UnityEditor.BuildTargetGroup.$($manifest.targetGroup);
 var target = UnityEditor.Build.NamedBuildTarget.FromBuildTargetGroup(group);
-UnityEditor.PlayerSettings.SetScriptingDefineSymbols(target, $(ConvertTo-CSharpLiteral ($desired -join ';')));
+var settings = System.Linq.Enumerable.Single(
+    System.Linq.Enumerable.OfType<UnityEditor.PlayerSettings>(UnityEditor.AssetDatabase.LoadAllAssetsAtPath("ProjectSettings/ProjectSettings.asset")));
+UnityEditor.Build.Profile.BuildProfile profile = null;
+if ("$([string]$manifest.persistenceTarget)" == "build-profile") {
+    profile = UnityEditor.AssetDatabase.LoadAssetAtPath<UnityEditor.Build.Profile.BuildProfile>($(ConvertTo-CSharpLiteral ([string]$manifest.profilePath)));
+    if (profile == null || UnityEditor.Build.Profile.BuildProfile.GetActiveBuildProfile() != profile || UnityEditor.AssetDatabase.AssetPathToGUID($(ConvertTo-CSharpLiteral ([string]$manifest.profilePath))) != $(ConvertTo-CSharpLiteral ([string]$manifest.profileGuid))) throw new System.InvalidOperationException("The captured diagnostics Build Profile is missing, replaced, or no longer active.");
+    if (UnityEditor.EditorUtility.IsDirty(profile)) throw new System.InvalidOperationException("The captured diagnostics Build Profile became dirty before mutation.");
+    string[] originalProfileDefines = new string[] { $(@($manifest.profileInitialDefines | ForEach-Object { ConvertTo-CSharpLiteral ([string]$_) }) -join ',') };
+    if (!System.Linq.Enumerable.SequenceEqual(profile.scriptingDefines ?? new string[0], originalProfileDefines)) throw new System.InvalidOperationException("The captured diagnostics Build Profile keywords changed before mutation.");
+    var originalProfileSerialized = new UnityEditor.SerializedObject(profile);
+    var originalHasDefines = originalProfileSerialized.FindProperty("m_HasScriptingDefines");
+    if ((originalHasDefines != null && originalHasDefines.boolValue) != $($manifest.profileInitialHasScriptingDefines.ToString().ToLowerInvariant())) throw new System.InvalidOperationException("The captured diagnostics Build Profile override flag changed before mutation.");
+    var originalProfileHash = System.BitConverter.ToString(System.Security.Cryptography.SHA256.Create().ComputeHash(System.IO.File.ReadAllBytes($(ConvertTo-CSharpLiteral (Join-Path $projectRoot ([string]$manifest.profilePath)))))).Replace("-", "");
+    if (!System.String.Equals(originalProfileHash, $(ConvertTo-CSharpLiteral ([string]$manifest.profileInitialSha256)), System.StringComparison.OrdinalIgnoreCase)) throw new System.InvalidOperationException("The captured diagnostics Build Profile file changed before mutation.");
+    var profileDefines = new System.Collections.Generic.List<string>(profile.scriptingDefines ?? new string[0]);
+    if (!profileDefines.Contains("$symbol") && !System.Array.Exists(UnityEditor.PlayerSettings.GetScriptingDefineSymbols(target).Split(';'), x => x == "$symbol")) {
+        profileDefines.Add("$symbol");
+        profile.scriptingDefines = profileDefines.ToArray();
+        UnityEditor.EditorUtility.SetDirty(profile);
+    }
+} else {
+    UnityEditor.PlayerSettings.SetScriptingDefineSymbols(target, $(ConvertTo-CSharpLiteral ($desired -join ';')));
+    UnityEditor.EditorUtility.SetDirty(settings);
+}
 System.Environment.SetEnvironmentVariable("SINGLE_CARRY_TRACE_DIRECTORY", $(ConvertTo-CSharpLiteral $traceDir), System.EnvironmentVariableTarget.Process);
-UnityEditor.AssetDatabase.SaveAssets();
+if ("$([string]$manifest.persistenceTarget)" == "build-profile") {
+    if ($($manifest.introducedDiagnostics.ToString().ToLowerInvariant())) UnityEditor.AssetDatabase.SaveAssetIfDirty(profile);
+} else if ($($SaveDirtyAssets.ToString().ToLowerInvariant())) UnityEditor.AssetDatabase.SaveAssets();
+else UnityEditor.AssetDatabase.SaveAssetIfDirty(settings);
 return new { defines = UnityEditor.PlayerSettings.GetScriptingDefineSymbols(target), traceDirectory = System.Environment.GetEnvironmentVariable("SINGLE_CARRY_TRACE_DIRECTORY", System.EnvironmentVariableTarget.Process) };
 "@
         $null = Invoke-Eval 'enable-diagnostics' $setCode
+        if ($manifest.persistenceTarget -eq 'build-profile' -and $manifest.introducedDiagnostics) {
+            $manifest.buildProfileSaveIfDirtyInvoked = $true
+            $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+        }
         $state = Wait-Editor $true
         $null=Assert-NoEditorErrors 'console-errors-after-enable'
         $diskOn = Get-DiskDiagnosticsDefine ([string]$manifest.targetName)
@@ -399,6 +532,16 @@ return new { defines = UnityEditor.PlayerSettings.GetScriptingDefineSymbols(targ
             try { $runnerJson = $runnerOutput | ConvertFrom-Json -ErrorAction Stop } catch { }
             $harnessReport = Join-Path $pairDir 'Harness\unity-playmode-tests-report.json'
             $testReport = if (Test-Path $harnessReport) { Get-Content $harnessReport -Raw | ConvertFrom-Json } else { $null }
+            if (-not $testReport) {
+                $deferRestore = $true
+                throw "Test runner produced no report; test activity is ambiguous. Check that the Editor is idle before explicit Restore."
+            }
+            $runAttempted = @($testReport.invocations | Where-Object { $_.name -eq 'run-tests' }).Count -gt 0
+            $terminalState = $testReport.result -and $testReport.result.status -in @('completed','cancelled','error')
+            if ($runAttempted -and -not $terminalState) {
+                $deferRestore = $true
+                throw 'Test start or terminal status is ambiguous; diagnostics settings remain pending until explicit Restore after the Editor is idle.'
+            }
             $observedTraces=@(Get-ObservedTraceFiles (Join-Path $pairDir 'Traces'))
             $runningPair.observedTimelineFiles=$observedTraces
             $runningPair.traceCount=$observedTraces.Count
@@ -478,10 +621,18 @@ catch {
 finally {
     if ($Mode -ne 'Restore' -and $manifest -and $mutationStarted) {
         try {
+            if ((Get-ConfirmedTestRunState) -ne 'idle') { $deferRestore = $true }
+            if ($deferRestore) {
+                $manifest.restorationStatus='pending-test-idle-confirmation'
+                $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
+                $errors.Add("Settings restoration was deferred. If tests are still active, cancel manually with command test cancel --project-path '$projectRoot'; confirm idle, then run Restore with this recovery manifest.")
+            }
+            else {
             Restore-Settings
             $manifest.restorationStatus='restored'
             $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
             Write-PartialIndex $(if($runnerExitCode -ne 0 -or $errors.Count -gt 0){'failed-restored'}else{'passed-restored'})
+            }
         } catch {
             $errors.Add("Cleanup/restore failure: $($_.Exception.Message)")
             if ($manifestPath -and $manifest) { $manifest.restorationStatus='restore-failed'; $manifest | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $manifestPath -Encoding UTF8 }

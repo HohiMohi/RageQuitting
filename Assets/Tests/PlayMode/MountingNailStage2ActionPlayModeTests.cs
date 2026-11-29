@@ -113,13 +113,13 @@ public class MountingNailStage2ActionPlayModeTests
         hud.GetType().GetField("componentInfoText", PrivateInstance).SetValue(hud, promptText.GetComponent(textType));
 
         SetInventoryItem(UnityEditor.AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/ScriptableObjectAssets/New/Shovel.asset"));
-        hud.GetType().GetMethod("Update", PrivateInstance).Invoke(hud, null);
+        hud.GetType().GetMethod("LateUpdate", PrivateInstance).Invoke(hud, null);
         Assert.That(GetPromptCount(hud, "Action"), Is.Zero, "The unavailable hammer action is filtered while ordinary pickup remains available.");
         Assert.That(GetPromptCount(hud, "Interact"), Is.EqualTo(1));
         Assert.That(promptText.GetComponent(textType).GetType().GetProperty("text").GetValue(promptText.GetComponent(textType)).ToString(), Does.Contain("Equip Industrial Hammer"));
 
         SetInventoryItem(UnityEditor.AssetDatabase.LoadAssetAtPath<ScriptableObject>("Assets/ScriptableObjectAssets/New/IndustrialHammer.asset"));
-        hud.GetType().GetMethod("Update", PrivateInstance).Invoke(hud, null);
+        hud.GetType().GetMethod("LateUpdate", PrivateInstance).Invoke(hud, null);
         Assert.That((bool)hud.GetType().GetProperty("CurrentTargetHasActionablePrompt", PublicInstance).GetValue(hud), Is.True);
         Assert.That(promptText.GetComponent(textType).GetType().GetProperty("text").GetValue(promptText.GetComponent(textType)).ToString(), Does.Contain("Hammer nail"));
         AssertState("Prepared");
@@ -462,7 +462,7 @@ public class MountingNailStage2ActionPlayModeTests
         GameObject promptText = new("Loose nail prompt text", typeof(RectTransform), textType);
         promptText.transform.SetParent(uiObject.transform, false);
         hud.GetType().GetField("componentInfoText", PrivateInstance).SetValue(hud, promptText.GetComponent(textType));
-        hud.GetType().GetMethod("Update", PrivateInstance).Invoke(hud, null);
+        hud.GetType().GetMethod("LateUpdate", PrivateInstance).Invoke(hud, null);
         Assert.That(promptText.GetComponent(textType).GetType().GetProperty("text")
                 .GetValue(promptText.GetComponent(textType)).ToString(), Does.Contain("Pick up"),
             "Expiry restores the ordinary resource pickup prompt for a Loose nail.");

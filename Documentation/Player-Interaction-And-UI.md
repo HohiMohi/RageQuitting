@@ -399,10 +399,20 @@ Owner-only `PlayerHUD` zawiera:
 - `PlayerStaminaUI`: fill, liczba i puls exhaustion;
 - `PlayerInventoryUI`: active/back;
 - `PlayerHeldObjectUI`: nazwa, ikona i licznik shared-carry;
-- `LookingAtComponentUI`: prompt i progres celu;
+- `LookingAtComponentUI` wyświetla podpowiedzi i postęp czynności oraz wytrzymałość wskazanego zasobu.
 - `PlayerCrosshairUI`: kropka na środku;
 - `PlayerBridgeStageInfoUI`: tekst tutorialu;
 - `RestartLevelUI`: start timera i restart hosta.
+
+Po wskazaniu niszczalnego, niepodniesionego zasobu w zasięgu interakcji HUD pokazuje
+jego nazwę, poziomy pasek i bieżącą oraz maksymalną wytrzymałość w pełnych punktach.
+Dodatnią wartość poniżej jednego punktu pokazuje jako `<1`. Pasek pojawia się przed
+pierwszym trafieniem, także bez właściwego narzędzia. Może być widoczny obok
+podpowiedzi `Equip` lub `Move closer`. Postęp rozpoczętej czynności ma pierwszeństwo.
+Pasek znika po utracie lub wyczerpaniu celu, otwarciu menu, powaleniu gracza lub
+wejściu w tryb ustawiania przedmiotu. HUD odczytuje synchronizowany stan zasobu także
+u klienta dołączającego w trakcie gry. Prefab bazowy zasobu i prefab kolczastego
+krzewu mają wyłączony dawny pasek oraz osobne okno podpowiedzi narzędzia.
 
 Referencje `Image`, TMP, panel roots i CanvasGroup są techniczne. Muszą
 wskazywać elementy tej samej lokalnej hierarchii Canvas. `raycastTarget`

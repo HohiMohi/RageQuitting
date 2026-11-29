@@ -496,6 +496,8 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         return maxDurability > 0f ? resourceDurability / maxDurability : 0f;
     }
 
+    internal float CurrentResourceDurability => resourceDurability;
+    internal float MaxResourceDurability => GetMaxResourceDurability();
     public string HeldObjectDisplayName => baseResourceSO != null ? baseResourceSO.resourceName : gameObject.name;
     public Sprite HeldObjectIcon => baseResourceSO != null ? baseResourceSO.icon : null;
 

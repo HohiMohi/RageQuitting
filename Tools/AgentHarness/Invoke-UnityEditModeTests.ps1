@@ -32,6 +32,8 @@ $sequence = 0
 $artifacts = @()
 $invocations = @()
 $errors = @()
+$testLock = $null
+$testLockPath = Join-Path $projectRoot 'Temp\rq_harness_test.lock'
 $report = [ordered]@{
     schemaVersion = 1
     status = 'failed'
@@ -68,7 +70,7 @@ function Invoke-TestCli([string]$Name, [string[]]$Arguments) {
     $parseError = $null
     try {
         if ([string]::IsNullOrWhiteSpace($text)) { throw 'Unity CLI returned empty stdout.' }
-        $envelope = $text | ConvertFrom-Json -ErrorAction Stop
+        $envelope = ConvertFrom-HarnessUnityResponse -JsonText $text -ExitCode $execution.exitCode -CommandArguments $Arguments
     }
     catch { $parseError = $_.Exception.Message }
     $record = [ordered]@{
@@ -114,7 +116,7 @@ function Test-HealthyCall($Call) {
 }
 
 function Get-ResultFromCall($Call) {
-    if (-not (Test-HealthyCall $Call) -or -not $Call.envelope.data -or
+    if (-not $Call.execution.available -or $Call.parseError -or -not $Call.envelope -or -not $Call.envelope.data -or
         -not $Call.envelope.data.PSObject.Properties['result']) { return $null }
     $value = $Call.envelope.data.result
     if ($value -is [string]) {
@@ -129,7 +131,7 @@ function Get-ContextFromCall($Call) {
     $required = @('projectPath', 'openScenes', 'activeScenePath', 'isCompiling', 'isUpdating',
         'isPlaying', 'isPlayingOrWillChangePlaymode', 'playModeState')
     if (@($required | Where-Object { -not $value.PSObject.Properties[$_] }).Count -gt 0) { return $null }
-    if ([IO.Path]::GetFullPath([string]$value.projectPath) -ne $projectRoot) { return $null }
+    if (-not $value.PSObject.Properties['testRunState'] -or [IO.Path]::GetFullPath([string]$value.projectPath) -ne $projectRoot) { return $null }
     foreach ($scene in @($value.openScenes)) {
         if (@(@('path', 'isLoaded', 'isDirty', 'isActive') |
             Where-Object { -not $scene.PSObject.Properties[$_] }).Count -gt 0) { return $null }
@@ -140,7 +142,7 @@ function Get-ContextFromCall($Call) {
 function Test-IdleEditor($Context) {
     return $Context -and -not $Context.isCompiling -and -not $Context.isUpdating -and
         -not $Context.isPlaying -and -not $Context.isPlayingOrWillChangePlaymode -and
-        $Context.playModeState -eq 'Editing'
+        $Context.playModeState -eq 'Editing' -and $Context.testRunState -eq 'idle'
 }
 
 function Get-SceneFingerprint($Context) {
@@ -188,6 +190,12 @@ function Restore-SceneSetup($Context) {
 if (UnityEditor.EditorApplication.isPlayingOrWillChangePlaymode ||
     UnityEditor.EditorApplication.isCompiling || UnityEditor.EditorApplication.isUpdating)
     throw new System.InvalidOperationException("Editor is not idle.");
+var activeRun = typeof(UnityEditor.TestTools.TestRunner.Api.TestRunnerApi).GetMethod("IsRunActive", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+if (activeRun == null) throw new System.InvalidOperationException("Could not verify Unity Test Runner state.");
+if ((bool)activeRun.Invoke(null, null)) throw new System.InvalidOperationException("Unity Test Runner is active.");
+var testRequest = System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "Temp/pipeline_test_request.json");
+try { System.IO.File.GetAttributes(testRequest); throw new System.InvalidOperationException("Pipeline test request is pending."); }
+catch (System.IO.FileNotFoundException) { } catch (System.IO.DirectoryNotFoundException) { }
 for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
     if (UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).isDirty)
         throw new System.InvalidOperationException("Refusing to discard dirty scene state.");
@@ -199,10 +207,10 @@ return true;
     $code.Replace('ENTRIES', ($entries -join ',')) | Set-Content -LiteralPath $codePath -Encoding UTF8
     $script:artifacts += $codePath
     $restore = Invoke-TestCli 'restore-scenes' @(
-        'command', 'eval_file', '--file', $codePath, '--timeout', '30',
+        'command', 'script', 'eval', '--file', $codePath, '--timeout', '30',
         '--project-path', $projectRoot, '--format', 'json', '--no-banner')
     $evaluation = Get-ResultFromCall $restore
-    return $evaluation -and $evaluation.success -eq $true -and $evaluation.result -eq $true
+    return $evaluation -eq $true
 }
 
 try {
@@ -223,7 +231,7 @@ try {
     }
     $instances = if ($status.envelope.data.PSObject.Properties['instances']) {
         @($status.envelope.data.instances)
-    }
+    } elseif ($status.envelope.data.PSObject.Properties['items']) { @($status.envelope.data.items) }
     else { @($status.envelope.data) }
     $ready = @($instances | Where-Object {
         $path = if ($_.PSObject.Properties['projectPath']) { [string]$_.projectPath }
@@ -234,6 +242,13 @@ try {
         $errors += 'No ready Editor matched this exact project.'
         Complete-Tests 'not_available' 3
     }
+
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $testLockPath) | Out-Null
+    try { $testLock = [IO.File]::Open($testLockPath,[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None) }
+    catch { $errors += 'Another Agent Harness test run owns the exact-project test lock.'; Complete-Tests 'blocked' 3 }
+    $lockWriter = [IO.StreamWriter]::new($testLock,[Text.Encoding]::UTF8,1024,$true)
+    $lockWriter.Write("pid=$PID mode=$Mode started=$($started.ToString('o'))")
+    $lockWriter.Flush()
 
     $contextCall = Invoke-TestCli 'context-before' @(
         'command', 'rq_validation_context', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
@@ -262,12 +277,12 @@ try {
         Complete-Tests 'blocked' 3
     }
 
-    if (-not (Test-IdleEditor $context)) {
+    if (-not (Test-IdleEditor $context) -or $context.testRunState -ne 'idle') {
         $errors += 'Tests require an idle EditMode Editor.'
         Complete-Tests 'blocked' 3
     }
     $priorCall = Invoke-TestCli 'test-status-before' @(
-        'command', 'test_status', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
+        'command', 'test', 'status', '--detail', 'full', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
     $prior = Get-ResultFromCall $priorCall
     if (-not $prior) {
         $errors += 'Could not verify that another Pipeline test run is not in progress.'
@@ -277,43 +292,58 @@ try {
         $errors += 'Another Pipeline test run is in progress.'
         Complete-Tests 'blocked' 3
     }
-
+    if ($prior.status -notin @('no_tests', 'completed', 'cancelled', 'error', 'interrupted')) {
+        $errors += "Unity Test Runner returned an unrecognized pre-existing state '$($prior.status)'; refusing to start tests."
+        Complete-Tests 'not_available' 3
+    }
     $result = $null
     $executionStatus = $null
     $acceptedAsync = $false
+    $safeToRestore = $false
     try {
-        $async = if ($Mode -eq 'PlayMode') { 'true' } else { 'false' }
+        $async = 'true'
         $arguments = @(
-            'command', 'run_tests', '--mode', $pipelineMode, '--filter_type', 'testName',
-            '--async_tests', $async, '--timeout', [string]$TimeoutSeconds,
+            'command', 'test', 'run', '--mode', $pipelineMode, '--filter-type', 'testName',
+            '--async-tests', $async,
             '--project-path', $projectRoot, '--format', 'json', '--no-banner')
         if (-not [string]::IsNullOrWhiteSpace($Filter)) { $arguments += @('--filter', $Filter) }
-        if ($IncludeExplicit) { $arguments += @('--include_explicit', 'true') }
+        if ($IncludeExplicit) { $arguments += @('--include-explicit', 'true') }
         $testCall = Invoke-TestCli 'run-tests' $arguments
         $startResult = Get-ResultFromCall $testCall
         $report['startResult'] = $startResult
-        if (-not (Test-HealthyCall $testCall)) {
+        $emptyAcknowledgement = $testCall.execution.available -and $testCall.execution.exitCode -eq 0 -and
+            $testCall.parseError -and -not (Test-Path -LiteralPath $testCall.record.stdout -PathType Leaf -ErrorAction SilentlyContinue)
+        if ($testCall.execution.available -and $testCall.execution.exitCode -eq 0 -and $testCall.parseError -and
+            (Test-Path -LiteralPath $testCall.record.stdout -PathType Leaf) -and
+            [string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $testCall.record.stdout -Raw -ErrorAction SilentlyContinue))) { $emptyAcknowledgement = $true }
+        if ($emptyAcknowledgement) {
+            $acceptedAsync = $true
+        }
+        elseif (-not (Test-HealthyCall $testCall)) {
             $codes = if ($testCall.envelope -and $testCall.envelope.PSObject.Properties['errors']) {
                 @($testCall.envelope.errors | ForEach-Object { $_.code })
             } else { @() }
             $executionStatus = if (-not $testCall.execution.available -or
                 $codes -contains 'COMMAND_NOT_FOUND' -or $codes -contains 'UNKNOWN_COMMAND') { 'not_available' } else { 'failed' }
             $errors += 'run_tests did not return an acknowledged result. It will not be reissued.'
+            $report['manualRecovery'] = "Inspect command test status --detail full; if a run may be active, verify its project and cancel manually with command test cancel --project-path '$projectRoot'. The harness never cancels or stops the Editor."
         }
-        elseif (-not $startResult -or ($startResult.PSObject.Properties['Success'] -and -not $startResult.Success)) {
+        elseif (-not $startResult -or ($startResult.PSObject.Properties['success'] -and -not $startResult.success)) {
             $executionStatus = 'failed'
             $errors += 'Pipeline rejected test execution; see startResult and raw artifacts.'
         }
-        elseif ($Mode -eq 'PlayMode') {
-            if ($startResult.Result -ne 'running' -or $startResult.Mode -ne 'PlayMode') {
-                throw 'Pipeline did not acknowledge an asynchronous PlayMode run.'
+        elseif ($startResult) {
+            if ($startResult.status -ne 'running' -and $startResult.result -ne 'running') {
+                throw 'Pipeline did not acknowledge the asynchronous test run.'
             }
             $acceptedAsync = $true
+        }
+        if ($acceptedAsync) {
             $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
             while ([DateTime]::UtcNow -lt $deadline) {
                 Start-Sleep -Milliseconds 500
                 $poll = Invoke-TestCli 'test-status' @(
-                    'command', 'test_status', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
+                    'command', 'test', 'status', '--detail', 'full', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
                 $state = Get-ResultFromCall $poll
                 # Temporary transport failures during domain reload are expected.
                 if (-not $state) { continue }
@@ -330,25 +360,20 @@ try {
             if (-not $result) {
                 $executionStatus = 'blocked'
                 $errors += "Tests did not return results within $TimeoutSeconds seconds."
+                $report['manualRecovery'] = "Inspect command test status --detail full; if this exact project run is still active, cancel manually with command test cancel --project-path '$projectRoot'. The harness does not cancel or stop the Editor."
             }
         }
-        else { $result = $startResult }
     }
     catch {
         $executionStatus = 'failed'
         $errors += $_.Exception.Message
+        if (@($invocations | Where-Object { $_.name -eq 'run-tests' }).Count -gt 0 -and -not $result) {
+            $report['manualRecovery'] = "Inspect command test status --detail full; if a run may be active, verify its project and cancel manually with command test cancel --project-path '$projectRoot'. The harness never cancels or stops the Editor."
+        }
     }
     finally {
         $report.result = $result
-        if ($acceptedAsync -and -not $result) {
-            # Only cancel a run acknowledged as ours; never retry run_tests.
-            $cancel = Invoke-TestCli 'cancel-tests' @(
-                'command', 'cancel_tests', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
-            $report['cancellation'] = $cancel.envelope
-            $stop = Invoke-TestCli 'stop-owned-playmode' @(
-                'command', 'editor_stop', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
-            $report['stopPlayMode'] = $stop.envelope
-        }
+        # An ambiguous start or timeout is manual-recovery territory: never cancel or stop the Editor here.
         $afterContext = Wait-StableEditMode
         $report.postcondition = $afterContext
         if (-not $afterContext) {
@@ -361,41 +386,49 @@ try {
         }
         else {
             $report.sceneRestore.required = -not (Test-SameSceneSetup $context $afterContext)
-            $report.sceneRestore.succeeded = if ($report.sceneRestore.required) {
+            $safeToRestore = $acceptedAsync -and $result -and $result.status -eq 'completed'
+            if ($report.sceneRestore.required -and -not $safeToRestore) {
+                $errors += 'Test start or terminal status was ambiguous; original scene setup was not restored automatically.'
+                $executionStatus = 'blocked'
+            }
+            $report.sceneRestore.succeeded = if ($report.sceneRestore.required -and $safeToRestore) {
                 Restore-SceneSetup $context
-            } else { $true }
-            $finalContext = Wait-StableEditMode
-            $report.postcondition = $finalContext
-            if (-not $report.sceneRestore.succeeded -or -not (Test-SameSceneSetup $context $finalContext) -or
-                @($finalContext.openScenes | Where-Object { $_.isDirty }).Count -gt 0) {
-                $errors += 'Original scene setup and clean state could not be verified after tests.'
-                $executionStatus = 'failed'
+            } elseif (-not $report.sceneRestore.required) { $true } else { $false }
+            if ($report.sceneRestore.succeeded) {
+                $finalContext = Wait-StableEditMode
+                $report.postcondition = $finalContext
+                if (-not (Test-SameSceneSetup $context $finalContext) -or
+                    @($finalContext.openScenes | Where-Object { $_.isDirty }).Count -gt 0) {
+                    $errors += 'Original scene setup and clean state could not be verified after tests.'
+                    $executionStatus = 'failed'
+                }
             }
         }
+        if ($testLock) { $testLock.Dispose(); $testLock = $null }
     }
     if ($executionStatus) {
         $code = if ($executionStatus -eq 'failed') { 1 } else { 3 }
         Complete-Tests $executionStatus $code
     }
-    if (-not $result -or -not $result.PSObject.Properties['Summary'] -or -not $result.PSObject.Properties['Results']) {
+    if (-not $result -or -not $result.PSObject.Properties['summary'] -or -not $result.PSObject.Properties['results']) {
         $errors += 'Unity run_tests result is missing Summary or Results.'
         Complete-Tests 'failed' 1
     }
     $summary = $result.Summary
-    foreach ($field in @('Total', 'Passed', 'Failed', 'Skipped', 'Inconclusive')) {
+    foreach ($field in @('total', 'passed', 'failed', 'skipped', 'inconclusive')) {
         if (-not $summary.PSObject.Properties[$field]) {
             $errors += "Unity test Summary is missing '$field'."
             Complete-Tests 'failed' 1
         }
     }
     $report.result = $result
-    $report.tests = @($result.Results)
+    $report.tests = @($result.results)
     $report.summary = [ordered]@{
-        total = [int]$summary.Total
-        passed = [int]$summary.Passed
-        failed = [int]$summary.Failed
-        skipped = [int]$summary.Skipped
-        inconclusive = [int]$summary.Inconclusive
+        total = [int]$summary.total
+        passed = [int]$summary.passed
+        failed = [int]$summary.failed
+        skipped = [int]$summary.skipped
+        inconclusive = [int]$summary.inconclusive
     }
     if ($report.summary.total -eq 0) {
         $errors += 'Unity Test Runner discovered zero tests for the requested filter.'

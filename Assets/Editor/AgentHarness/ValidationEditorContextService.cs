@@ -47,7 +47,8 @@ namespace RageQuitting.Editor.AgentHarness
                 isPlayingOrWillChangePlaymode = EditorApplication.isPlayingOrWillChangePlaymode,
                 pipelinePackagePresent = pipelinePackage != null,
                 pipelinePackageVersion = pipelinePackage != null ? pipelinePackage.version : string.Empty,
-                hasRelevantUnsavedSceneState = hasDirtyScene
+                hasRelevantUnsavedSceneState = hasDirtyScene,
+                testRunState = ValidationPipelineCommands.GetTestRunState()
             };
         }
 

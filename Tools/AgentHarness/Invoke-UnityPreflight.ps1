@@ -425,7 +425,8 @@ try {
     if ($connected) {
         $contextStdOut = Join-Path $artifactDirectory 'unity-editor-context.stdout.txt'
         $contextStdErr = Join-Path $artifactDirectory 'unity-editor-context.stderr.txt'
-        $contextResult = Invoke-HarnessCommand -FilePath $unityCli -Arguments @('command', 'rq_validation_context', '--project-path', $projectRoot, '--format', 'json', '--no-banner') -StdOutPath $contextStdOut -StdErrPath $contextStdErr -WorkingDirectory $projectRoot
+        $contextArguments = @('command', 'rq_validation_context', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
+        $contextResult = Invoke-HarnessCommand -FilePath $unityCli -Arguments $contextArguments -StdOutPath $contextStdOut -StdErrPath $contextStdErr -WorkingDirectory $projectRoot
         Add-ArtifactPath $contextStdOut
         Add-ArtifactPath $contextStdErr
 
@@ -443,7 +444,7 @@ try {
                 if ([string]::IsNullOrWhiteSpace($contextText)) {
                     throw 'Unity Editor context command returned empty stdout.'
                 }
-                $contextEnvelope = $contextText | ConvertFrom-Json
+                $contextEnvelope = ConvertFrom-HarnessUnityResponse -JsonText $contextText -ExitCode $contextResult['exitCode'] -CommandArguments $contextArguments
             }
             catch {
                 $contextParseError = $_.Exception.Message
@@ -457,7 +458,7 @@ try {
                 $null -ne $contextEnvelope.data.result
             $missingContextProperties = @()
             if ($hasContextResult) {
-                $requiredContextProperties = @('openScenes', 'isCompiling', 'isUpdating', 'isPlaying', 'isPlayingOrWillChangePlaymode', 'playModeState')
+                $requiredContextProperties = @('openScenes', 'isCompiling', 'isUpdating', 'isPlaying', 'isPlayingOrWillChangePlaymode', 'playModeState', 'testRunState')
                 $missingContextProperties = @($requiredContextProperties | Where-Object { -not $contextEnvelope.data.result.PSObject.Properties[$_] })
             }
 
@@ -501,6 +502,9 @@ try {
                 }
                 elseif ($isPlayMode) {
                     $steps += New-HarnessStep -Name 'editor-context' -Status 'blocked' -Message "Unity Editor is in or entering Play Mode ($playModeState). Exit Play Mode, then run validation again." -Artifacts @($contextStdOut, $contextStdErr)
+                }
+                elseif ([string]$editorContext.testRunState -ne 'idle') {
+                    $steps += New-HarnessStep -Name 'editor-context' -Status 'blocked' -Message "Unity Test Runner activity is $($editorContext.testRunState); wait until it is confirmed idle before validation." -Artifacts @($contextStdOut, $contextStdErr)
                 }
                 elseif ($dirtyScenes.Count -gt 0 -and $resolvedTier -eq 'Full') {
                     $steps += New-HarnessStep -Name 'editor-context' -Status 'blocked' -Message ("Full validation refuses unsaved scene state: " + ($dirtyScenes -join ', ') + '. Save or revert those scenes manually, then run validation again.') -Artifacts @($contextStdOut, $contextStdErr)

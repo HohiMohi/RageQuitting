@@ -12,6 +12,10 @@ public class LookingAtComponentUI : MonoBehaviour
     [SerializeField] private GameObject progressCircleHolder;
     [SerializeField] private int maxPromptLines = 3;
     [SerializeField] private BridgeDeckPanelPlacementHud panelPlacementHud;
+    [SerializeField] private GameObject targetDurabilityRoot;
+    [SerializeField] private TMP_Text targetDurabilityNameText;
+    [SerializeField] private TMP_Text targetDurabilityValueText;
+    [SerializeField] private UnityEngine.UI.Image targetDurabilityFill;
 
     private PlayerInputNew playerInput;
     private PlayerHealth playerHealth;
@@ -27,6 +31,7 @@ public class LookingAtComponentUI : MonoBehaviour
     private MountingNail currentCrowbarPresentationNail;
     private bool currentTargetHasCrowbarNailHighlight;
     private bool currentCrowbarExtractionAwaitingServer;
+    private bool currentCrowbarExtractionActive;
     private float currentCrowbarExtractionProgress;
     private bool currentSawPresentation;
     private bool currentSawCutActive;
@@ -40,6 +45,13 @@ public class LookingAtComponentUI : MonoBehaviour
     private string lastRenderedPromptText;
     private bool lastRenderedPromptUsesAreaLayout;
     private bool promptLayoutCaptured;
+    private BaseResourceNew durabilityTarget;
+    private string lastDurabilityName;
+    private float lastDurabilityFill = -1f;
+    private float lastDurabilityCurrent = float.NaN;
+    private float lastDurabilityMaximum = float.NaN;
+    private bool targetDurabilityCleared;
+    private bool wasPlacementStatusVisible;
     private static readonly RaycastHit[] DeckOcclusionHits = new RaycastHit[16];
     private readonly List<InteractionPrompt> prompts = new List<InteractionPrompt>();
     public MonoBehaviour EvaluatedTarget { get; private set; }
@@ -61,7 +73,37 @@ public class LookingAtComponentUI : MonoBehaviour
         Hide();
     }
 
-    private void Update()
+    protected void Update()
+    {
+        if (playerInput == null || !playerInput.IsSingleCarryPlacementActive)
+        {
+            if (wasPlacementStatusVisible) Hide();
+            return;
+        }
+
+        if (playerInteraction == null)
+        {
+            Hide();
+            return;
+        }
+
+        if (playerInput != null && !playerInput.IsLocalGameplayInputActive)
+            ClearPanelPlacementFeedback();
+
+        if (playerHealth != null && playerHealth.IsDowned)
+        {
+            Hide();
+            return;
+        }
+
+        ClearPanelPlacementFeedback();
+        if (placementController == null)
+            placementController = GetComponentInParent<PlayerSingleCarryPlacementController>();
+        wasPlacementStatusVisible = true;
+        ShowPlacementStatus();
+    }
+
+    private void LateUpdate()
     {
         if (playerInteraction == null)
         {
@@ -78,14 +120,7 @@ public class LookingAtComponentUI : MonoBehaviour
             return;
         }
 
-        if (playerInput != null && playerInput.IsSingleCarryPlacementActive)
-        {
-            ClearPanelPlacementFeedback();
-            if (placementController == null)
-                placementController = GetComponentInParent<PlayerSingleCarryPlacementController>();
-            ShowPlacementStatus();
-            return;
-        }
+        if (playerInput != null && playerInput.IsSingleCarryPlacementActive) return;
 
         MonoBehaviour currentTarget = playerInteraction.CurrentTarget;
         prompts.Clear();
@@ -132,6 +167,7 @@ public class LookingAtComponentUI : MonoBehaviour
             }
 
             currentTargetHasCrowbarNailHighlight = true;
+            currentCrowbarExtractionActive = ownAcceptedAttempt;
             AddCrowbarNailPresentationPrompt(availability, ownAcceptedAttempt, withinExtractionRange);
         }
         else
@@ -165,8 +201,83 @@ public class LookingAtComponentUI : MonoBehaviour
         }
 
         SetPromptText(FormatPrompts(), targetIsAreaPanel || showGapGuidance);
-        UpdateProgressVisual(currentTarget);
+        bool showProgress = UpdateProgressVisual(currentTarget);
+        UpdateTargetDurability(currentTarget, showProgress, actorNetworkObject);
         Show();
+    }
+
+    private void UpdateTargetDurability(MonoBehaviour target, bool showProgress,
+        Unity.Netcode.NetworkObject actorNetworkObject)
+    {
+        if (targetDurabilityRoot == null) return;
+        BaseResourceNew resource = target as BaseResourceNew;
+        Unity.Netcode.NetworkManager manager = actorNetworkObject != null
+            ? actorNetworkObject.NetworkManager : null;
+        bool networkReady = manager == null || !manager.IsListening
+            || actorNetworkObject != null && actorNetworkObject.IsOwner
+                && resource != null && resource.IsSpawned && resource.NetworkManager == manager;
+        bool alive = playerHealth == null || !playerHealth.IsDowned;
+        if (resource == null || !alive || playerInput == null || !playerInput.IsLocalGameplayInputActive || !networkReady
+            || !resource.isActiveAndEnabled || resource.IsPickedUp || !resource.CanBeDestroyed || showProgress
+            || currentCrowbarExtractionActive || currentCrowbarExtractionAwaitingServer)
+        {
+            ClearTargetDurability();
+            return;
+        }
+
+        float maximum = resource != null ? resource.MaxResourceDurability : 0f;
+        float currentDurability = resource != null ? resource.CurrentResourceDurability : 0f;
+        if (maximum <= 0f || float.IsNaN(maximum) || float.IsInfinity(maximum)
+            || currentDurability <= 0f || float.IsNaN(currentDurability) || float.IsInfinity(currentDurability))
+        {
+            ClearTargetDurability();
+            return;
+        }
+
+        float current = Mathf.Clamp(currentDurability, 0f, maximum);
+        string name = resource.HeldObjectDisplayName;
+        if (durabilityTarget != resource || lastDurabilityName != name)
+        {
+            durabilityTarget = resource;
+            lastDurabilityName = name;
+            if (targetDurabilityNameText != null) targetDurabilityNameText.text = name;
+        }
+        if (lastDurabilityCurrent != current || lastDurabilityMaximum != maximum)
+        {
+            lastDurabilityCurrent = current;
+            lastDurabilityMaximum = maximum;
+            string value = FormatDurability(current) + " / " + FormatDurability(maximum);
+            if (targetDurabilityValueText != null) targetDurabilityValueText.text = value;
+        }
+        float fill = Mathf.Clamp01(current / maximum);
+        if (lastDurabilityFill != fill)
+        {
+            lastDurabilityFill = fill;
+            if (targetDurabilityFill != null) targetDurabilityFill.fillAmount = fill;
+        }
+        targetDurabilityCleared = false;
+        if (!targetDurabilityRoot.activeSelf) targetDurabilityRoot.SetActive(true);
+    }
+
+    private static string FormatDurability(float value)
+    {
+        if (value > 0f && value < 1f) return "<1";
+        return Mathf.RoundToInt(value).ToString();
+    }
+
+    private void ClearTargetDurability()
+    {
+        if (targetDurabilityCleared) return;
+        targetDurabilityCleared = true;
+        durabilityTarget = null;
+        lastDurabilityName = null;
+        lastDurabilityFill = -1f;
+        lastDurabilityCurrent = float.NaN;
+        lastDurabilityMaximum = float.NaN;
+        if (targetDurabilityRoot != null && targetDurabilityRoot.activeSelf) targetDurabilityRoot.SetActive(false);
+        if (targetDurabilityFill != null) targetDurabilityFill.fillAmount = 0f;
+        if (targetDurabilityNameText != null) targetDurabilityNameText.text = string.Empty;
+        if (targetDurabilityValueText != null) targetDurabilityValueText.text = string.Empty;
     }
 
     private static bool IsDeckOpeningVisible(BridgeDeckAreaRequirement requirement, Ray ray,
@@ -495,7 +606,7 @@ public class LookingAtComponentUI : MonoBehaviour
         }
     }
 
-    private void UpdateProgressVisual(MonoBehaviour currentTarget)
+    private bool UpdateProgressVisual(MonoBehaviour currentTarget)
     {
         MountingNail mountingNail = currentTarget as MountingNail;
         if (mountingNail == null && currentTarget != null) mountingNail = currentTarget.GetComponentInParent<MountingNail>();
@@ -553,6 +664,7 @@ public class LookingAtComponentUI : MonoBehaviour
         {
             assemblingProgressBar.fillAmount = 0f;
         }
+        return showProgress;
     }
 
     private static string FormatToolName(EquippableItemType toolType)
@@ -584,6 +696,7 @@ public class LookingAtComponentUI : MonoBehaviour
     private void ShowPlacementStatus()
     {
         ClearPanelPlacementFeedback();
+        ClearTargetDurability();
         ResetCrowbarPresentation();
         EvaluatedTarget = null;
         CurrentTargetHasActionablePrompt = false;
@@ -669,6 +782,8 @@ public class LookingAtComponentUI : MonoBehaviour
 
     private void Hide()
     {
+        wasPlacementStatusVisible = false;
+        ClearTargetDurability();
         if (panelPlacementHud != null) panelPlacementHud.SetState(BridgeDeckPanelPlacementHudState.Hidden);
         ClearPanelPlacementFeedback();
         ResetCrowbarPresentation();
@@ -693,6 +808,7 @@ public class LookingAtComponentUI : MonoBehaviour
         currentCrowbarPresentationNail = null;
         currentTargetHasCrowbarNailHighlight = false;
         currentCrowbarExtractionAwaitingServer = false;
+        currentCrowbarExtractionActive = false;
         currentCrowbarExtractionProgress = 0f;
     }
 

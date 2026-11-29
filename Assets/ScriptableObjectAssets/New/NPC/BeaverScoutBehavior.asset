@@ -25,6 +25,7 @@ MonoBehaviour:
   noticePlayerLockDuration: 1.25
   followDurationMin: 8
   followDurationMax: 15
+  playerMemoryDurationSeconds: 120
   followRefreshInterval: 0.25
   followStoppingDistance: 5
   closeCombatAttack:

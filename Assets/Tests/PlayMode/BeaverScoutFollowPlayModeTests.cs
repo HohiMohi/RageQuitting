@@ -339,6 +339,25 @@ public sealed class BeaverScoutFollowPlayModeTests
 
         Assert.That(ObserveGaze(controller), Is.False,
             "Another peer looking toward the Scout cannot trigger a response for the followed owner.");
+
+        NetworkObject observerPlayer = host.ConnectedClients[observer.LocalClientId].PlayerObject;
+        Invoke(controller, "ClearFollowTarget");
+        Invoke(controller, "EnterNoticingPlayer", new object[]
+        {
+            observerPlayer.GetComponent(PlayerHealthType), observerPlayer.transform
+        });
+        Invoke(controller, "ClearFollowTarget");
+        IDictionary playerMemories = (IDictionary)GetField<object>(controller, "playerVisitMemory");
+        object ownerMemory = playerMemories[ownerPlayer.GetComponent(PlayerHealthType)];
+        object observerMemory = playerMemories[observerPlayer.GetComponent(PlayerHealthType)];
+        double observerDeadline = GetField<double?>(observerMemory, "ExpiresAt").Value;
+        SetField(ownerMemory, "ExpiresAt", (double?)(Time.timeAsDouble - 0.01d));
+        Invoke(controller, "UpdatePlayerVisitMemory");
+        Assert.That(playerMemories.Contains(ownerPlayer.GetComponent(PlayerHealthType)), Is.False,
+            "The server prunes the expired remote owner's memory independently.");
+        Assert.That(playerMemories.Contains(observerPlayer.GetComponent(PlayerHealthType)), Is.True);
+        Assert.That(GetField<double?>(observerMemory, "ExpiresAt").Value, Is.EqualTo(observerDeadline),
+            "The second connected player's deadline remains unchanged.");
         Invoke(controller, "Exit");
     }
 
@@ -370,6 +389,181 @@ public sealed class BeaverScoutFollowPlayModeTests
         SetField(behavior, "followDurationMax", 8f);
         controller = BehaviorType.GetMethod("CreateController").Invoke(behavior, new[] { brain });
         Invoke(controller, "Enter");
+    }
+
+    [UnityTest]
+    public IEnumerator PlayerMemoryStartsAfterFollowAndAllowsNearbyReacquisition()
+    {
+        TemporaryNavMesh navMesh = null;
+        GameObject scout = null;
+        GameObject player = null;
+        ScriptableObject definition = null;
+        ScriptableObject behavior = null;
+        object controller = null;
+        GameObject spawnedMudball = null;
+        try
+        {
+            navMesh = new TemporaryNavMesh(40f);
+            SetupScout(out scout, out definition, out behavior, out controller);
+            SetField(behavior, "playerMemoryDurationSeconds", 0.1f);
+            player = CreatePlayer("Expiring recognition target", new Vector3(0f, 0f, 4f));
+            Physics.SyncTransforms();
+
+            Assert.That(Invoke(controller, "TryFindAndEnterIdleTarget"), Is.True);
+            IDictionary memories = (IDictionary)GetField<object>(controller, "playerVisitMemory");
+            object firstMemory = memories[player.GetComponent(PlayerHealthType)];
+            Assert.That(GetField<double?>(firstMemory, "ExpiresAt"), Is.Null);
+
+            SetField(controller, "noticeEndTime", Time.time);
+            Invoke(controller, "UpdateNoticingPlayer");
+            Assert.That(GetField<object>(controller, "state").ToString(), Is.EqualTo("FollowingPlayer"));
+            SetField(controller, "followEndTime", Time.time);
+            Invoke(controller, "UpdateFollowingPlayer");
+            Assert.That(GetField<object>(controller, "state").ToString(), Is.EqualTo("IdleSearching"));
+            Assert.That(GetField<double?>(firstMemory, "ExpiresAt"), Is.Not.Null);
+
+            double deadline = GetField<double?>(firstMemory, "ExpiresAt").Value;
+            Invoke(controller, "ClearFollowTarget");
+            Assert.That(GetField<double?>(firstMemory, "ExpiresAt").Value, Is.EqualTo(deadline),
+                "A repeated clear must not refresh the one-shot recognition lifetime.");
+
+            yield return new WaitForSeconds(0.12f);
+            Invoke(controller, "UpdatePlayerVisitMemory");
+            Assert.That(memories.Contains(player.GetComponent(PlayerHealthType)), Is.False,
+                "The old recognition is pruned at its deadline even when the player never left range.");
+            Assert.That(Invoke(controller, "TryFindAndEnterIdleTarget"), Is.True,
+                "The next scan can recognize the same continuously nearby player again.");
+            Assert.That(GetField<object>(controller, "state").ToString(), Is.EqualTo("NoticingPlayer"));
+            object reacquiredMemory = memories[player.GetComponent(PlayerHealthType)];
+            Assert.That(reacquiredMemory, Is.Not.SameAs(firstMemory));
+
+            Invoke(controller, "ClearFollowTarget");
+            SetField(reacquiredMemory, "ExpiresAt", (double?)(Time.timeAsDouble - 0.01d));
+            Type mudThrowType = Type.GetType("BeaverScoutMudThrow, Assembly-CSharp");
+            Component mudThrow = scout.AddComponent(mudThrowType);
+            SetField(controller, "mudballThrow", mudThrow);
+            Transform releasePoint = new GameObject("Memory test mudball release point").transform;
+            releasePoint.SetParent(scout.transform, false);
+            releasePoint.localPosition = Vector3.up;
+            SetField(mudThrow, "releasePoint", releasePoint);
+            GameObject mudballPrefabObject = (GameObject)LoadAsset(
+                "Assets/Prefabs/New/NPC/BeaverScoutMudball.prefab", typeof(GameObject));
+            Type mudballComponentType = Type.GetType("BeaverScoutMudball, Assembly-CSharp");
+            object mudballPrefab = mudballPrefabObject.GetComponent(mudballComponentType);
+            MethodInfo beginWindup = mudThrowType.GetMethod("TryBeginWindup", InstancePrivate);
+            HashSet<int> existingMudballIds = new HashSet<int>();
+            foreach (UnityEngine.Object existing in UnityEngine.Object.FindObjectsOfType(mudballComponentType))
+                existingMudballIds.Add(existing.GetInstanceID());
+            Assert.That(beginWindup, Is.Not.Null);
+            Assert.That(beginWindup.Invoke(mudThrow, new object[]
+            {
+                player.GetComponent(PlayerHealthType), player.transform, 10f, false, (LayerMask)~0,
+                10f, 45f, mudballPrefab, 15f, null, new Func<bool>(() => true)
+            }), Is.True, "The fixture starts a real committed mudball windup.");
+            Invoke(controller, "Tick");
+            Assert.That(GetField<bool>(mudThrow, "windingUp"), Is.True,
+                "Pruning expired recognition does not cancel an already committed mudball windup.");
+            Assert.That(memories.Contains(player.GetComponent(PlayerHealthType)), Is.False);
+            SetField(mudThrow, "windupEndsAt", Time.time - 0.01f);
+            Invoke(mudThrow, "Update");
+            Assert.That(GetField<bool>(mudThrow, "windingUp"), Is.False);
+            Assert.That(GetField<float>(mudThrow, "nextThrowAt"), Is.GreaterThan(Time.time),
+                "The already committed windup completes and starts its normal cooldown after memory expiry.");
+            foreach (UnityEngine.Object candidate in UnityEngine.Object.FindObjectsOfType(mudballComponentType))
+            {
+                Component component = (Component)candidate;
+                if (component.gameObject.scene.IsValid() && !existingMudballIds.Contains(candidate.GetInstanceID()))
+                {
+                    spawnedMudball = component.gameObject;
+                    break;
+                }
+            }
+            Assert.That(spawnedMudball, Is.Not.Null, "The committed windup should have produced its projectile.");
+        }
+        finally
+        {
+            if (controller != null) Invoke(controller, "Exit");
+            if (scout != null) UnityEngine.Object.DestroyImmediate(scout);
+            if (spawnedMudball != null) UnityEngine.Object.DestroyImmediate(spawnedMudball);
+            if (player != null) UnityEngine.Object.DestroyImmediate(player);
+            if (behavior != null) UnityEngine.Object.DestroyImmediate(behavior);
+            if (definition != null) UnityEngine.Object.DestroyImmediate(definition);
+            navMesh?.Dispose();
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator InterruptedNoticeStartsIndependentScaledDeadlinesPerPlayer()
+    {
+        TemporaryNavMesh navMesh = null;
+        GameObject scout = null;
+        GameObject firstPlayer = null;
+        GameObject secondPlayer = null;
+        ScriptableObject definition = null;
+        ScriptableObject behavior = null;
+        object controller = null;
+        float previousTimeScale = Time.timeScale;
+        try
+        {
+            navMesh = new TemporaryNavMesh(40f);
+            SetupScout(out scout, out definition, out behavior, out controller);
+            SetField(behavior, "playerMemoryDurationSeconds", 0.1f);
+            firstPlayer = CreatePlayer("Interrupted notice player", new Vector3(0f, 0f, 4f));
+            secondPlayer = CreatePlayer("Independent memory player", new Vector3(3f, 0f, 4f));
+            Physics.SyncTransforms();
+
+            Invoke(controller, "EnterNoticingPlayer", new object[]
+                { firstPlayer.GetComponent(PlayerHealthType), firstPlayer.transform });
+            IDictionary memories = (IDictionary)GetField<object>(controller, "playerVisitMemory");
+            object firstMemory = memories[firstPlayer.GetComponent(PlayerHealthType)];
+            Invoke(controller, "HandleDamageReaction", new object[] { false });
+            Assert.That(GetField<double?>(firstMemory, "ExpiresAt"), Is.Not.Null,
+                "An interruption during Notice still starts the expiration deadline.");
+
+            secondPlayer.transform.rotation = Quaternion.Euler(0f, 180f, 0f);
+            Invoke(controller, "EnterNoticingPlayer", new object[]
+                { secondPlayer.GetComponent(PlayerHealthType), secondPlayer.transform });
+            object secondMemory = memories[secondPlayer.GetComponent(PlayerHealthType)];
+            SetField(controller, "noticeEndTime", Time.time);
+            Invoke(controller, "UpdateNoticingPlayer");
+            Invoke(controller, "UpdateFollowingPlayer");
+            Assert.That(GetField<bool>(controller, "isPretendingToLookAway"), Is.True,
+                "A watched player keeps the initial encounter sequence open.");
+
+            yield return new WaitForSeconds(0.12f);
+            Invoke(controller, "UpdatePlayerVisitMemory");
+            Assert.That(memories.Contains(firstPlayer.GetComponent(PlayerHealthType)), Is.False,
+                "The independent first player's deadline can expire while another is still watched.");
+            Assert.That(memories.Contains(secondPlayer.GetComponent(PlayerHealthType)), Is.True);
+            Assert.That(GetField<double?>(secondMemory, "ExpiresAt"), Is.Null,
+                "Gaze pause does not start the memory deadline while follow remains active.");
+
+            Invoke(controller, "ClearFollowTarget");
+            double deadline = GetField<double?>(secondMemory, "ExpiresAt").Value;
+            double pausedAt = Time.timeAsDouble;
+            Time.timeScale = 0f;
+            yield return new WaitForSecondsRealtime(0.15f);
+            Invoke(controller, "UpdatePlayerVisitMemory");
+            Assert.That(memories.Contains(secondPlayer.GetComponent(PlayerHealthType)), Is.True,
+                "A paused game does not advance the scaled recognition lifetime.");
+            Assert.That(Time.timeAsDouble, Is.EqualTo(pausedAt));
+            Assert.That(GetField<double?>(secondMemory, "ExpiresAt").Value, Is.EqualTo(deadline));
+            Time.timeScale = previousTimeScale;
+            yield return new WaitForSeconds(0.12f);
+            Invoke(controller, "UpdatePlayerVisitMemory");
+            Assert.That(memories.Contains(secondPlayer.GetComponent(PlayerHealthType)), Is.False);
+        }
+        finally
+        {
+            Time.timeScale = previousTimeScale;
+            if (controller != null) Invoke(controller, "Exit");
+            if (scout != null) UnityEngine.Object.DestroyImmediate(scout);
+            if (firstPlayer != null) UnityEngine.Object.DestroyImmediate(firstPlayer);
+            if (secondPlayer != null) UnityEngine.Object.DestroyImmediate(secondPlayer);
+            if (behavior != null) UnityEngine.Object.DestroyImmediate(behavior);
+            if (definition != null) UnityEngine.Object.DestroyImmediate(definition);
+            navMesh?.Dispose();
+        }
     }
 
     private static GameObject CreatePlayer(string name, Vector3 position)

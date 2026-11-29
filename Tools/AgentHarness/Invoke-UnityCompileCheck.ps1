@@ -45,7 +45,7 @@ function Invoke-CompileCli([string]$Name, [string[]]$Arguments) {
     $parseError = $null
     try {
         if ([string]::IsNullOrWhiteSpace($text)) { throw 'Unity CLI returned empty stdout.' }
-        $envelope = $text | ConvertFrom-Json -ErrorAction Stop
+        $envelope = ConvertFrom-HarnessUnityResponse -JsonText $text -ExitCode $execution.exitCode -CommandArguments $Arguments
     }
     catch { $parseError = $_.Exception.Message }
     $record = [ordered]@{ name = $Name; exitCode = $execution.exitCode; available = [bool]$execution.available; stdout = [System.IO.Path]::GetFullPath($stdout); stderr = [System.IO.Path]::GetFullPath($stderr); parseError = $parseError }
@@ -78,7 +78,8 @@ try {
         $errors += 'A ready connected Unity Editor for this project was not available.'
         Complete-Compile 'not_available' 3 $null
     }
-    $instances = if ($status.envelope.data.PSObject.Properties['instances']) { @($status.envelope.data.instances) } else { @($status.envelope.data) }
+    $instances = if ($status.envelope.data.PSObject.Properties['instances']) { @($status.envelope.data.instances) }
+        elseif ($status.envelope.data.PSObject.Properties['items']) { @($status.envelope.data.items) } else { @($status.envelope.data) }
     $ready = @($instances | Where-Object {
         $path = if ($_.PSObject.Properties['projectPath']) { [string]$_.projectPath } elseif ($_.PSObject.Properties['project']) { [string]$_.project } else { '' }
         $_.state -eq 'ready' -and $path -and [System.IO.Path]::GetFullPath($path) -eq $projectRoot
@@ -101,13 +102,17 @@ try {
         $errors += 'Unity Editor is in or entering Play Mode.'
         Complete-Compile 'blocked' 3 $context
     }
+    if ([string]$context.testRunState -ne 'idle') {
+        $errors += "Unity Test Runner activity is '$($context.testRunState)'; compilation was not requested."
+        Complete-Compile 'blocked' 3 $context
+    }
 
-    $recompile = Invoke-CompileCli 'recompile' @('command', 'recompile', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
+    $recompile = Invoke-CompileCli 'recompile' @('command', 'script', 'recompile', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
     if (-not $recompile.execution.available -or $recompile.execution.exitCode -ne 0 -or $recompile.parseError -or -not $recompile.envelope.success) {
         $errors += 'Unity recompile command failed to start.'
         Complete-Compile 'failed' 1 $null
     }
-    $initialState = $recompile.envelope.data.result
+    $initialState = if ($recompile.envelope.data.PSObject.Properties['result']) { $recompile.envelope.data.result } else { $recompile.envelope.data }
     if ($initialState -and $initialState.PSObject.Properties['status'] -and [string]$initialState.status -eq 'up_to_date') {
         Complete-Compile 'passed' 0 $initialState
     }
@@ -116,25 +121,29 @@ try {
     $lastState = $initialState
     while ([DateTime]::UtcNow -lt $deadline) {
         Start-Sleep -Milliseconds 500
-        $poll = Invoke-CompileCli 'recompile-status' @('command', 'recompile_status', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
+        $poll = Invoke-CompileCli 'recompile-status' @('command', 'script', 'recompile_status', '--project-path', $projectRoot, '--format', 'json', '--no-banner')
         if (-not $poll.execution.available -or $poll.execution.exitCode -ne 0 -or $poll.parseError -or -not $poll.envelope.success) {
             continue
         }
-        $nested = $poll.envelope.data.result
-        try {
-            $state = if ($nested -is [string]) { $nested | ConvertFrom-Json -ErrorAction Stop } else { $nested }
-        }
+        $nested = if ($poll.envelope.data -and $poll.envelope.data.PSObject.Properties['result']) { $poll.envelope.data.result } else { $poll.envelope.data }
+        try { $state = if ($nested -is [string]) { $nested | ConvertFrom-Json -ErrorAction Stop } else { $nested } }
         catch { continue }
         if (-not $state) { continue }
         $lastState = $state
         $stateName = if ($state.PSObject.Properties['status']) { [string]$state.status } else { '' }
         if ($stateName -eq 'up_to_date') { Complete-Compile 'passed' 0 $state }
+        if ($stateName -in @('failed', 'compilationFailed', 'compilation_failed')) {
+            if ($state.PSObject.Properties['errors']) { $errors += @($state.errors | ForEach-Object { [string]$_ }) }
+            Complete-Compile 'failed' 1 $state
+        }
         if ($stateName -eq 'completed') {
-            $failed = $state.PSObject.Properties['failed'] -and [bool]$state.failed
+            $failed = ($state.PSObject.Properties['failed'] -and [bool]$state.failed) -or
+                ($state.PSObject.Properties['compilationFailed'] -and [bool]$state.compilationFailed)
             if ($state.PSObject.Properties['errors']) { $errors += @($state.errors | ForEach-Object { [string]$_ }) }
             if ($failed) { Complete-Compile 'failed' 1 $state }
             Complete-Compile 'passed' 0 $state
         }
+        if ($stateName -eq 'up_to_date') { Complete-Compile 'passed' 0 $state }
     }
     $errors += "Unity compilation did not complete within $TimeoutSeconds seconds."
     Complete-Compile 'blocked' 3 $lastState

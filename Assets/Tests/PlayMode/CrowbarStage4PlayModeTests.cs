@@ -929,7 +929,7 @@ public sealed class CrowbarStage4PlayModeTests
 
     private void EvaluatePresentationHud()
     {
-        hud.GetType().GetMethod("Update", PrivateInstance).Invoke(hud, null);
+        hud.GetType().GetMethod("LateUpdate", PrivateInstance).Invoke(hud, null);
     }
 
     private void InvokeHighlightLateUpdate()
