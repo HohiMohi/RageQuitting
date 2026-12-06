@@ -84,6 +84,7 @@ public partial class PlayerActionController : NetworkBehaviour
     private float currentActionPhaseTimer;
     private float currentActionPhaseDuration;
     private EquippableItemSO actionItem;
+    private bool? currentActionHit;
     private double nextServerCombatImpactTime;
     private uint submittedMountingNailImpactSequence;
     private uint lastServerMountingNailImpactSequence;
@@ -100,6 +101,17 @@ public partial class PlayerActionController : NetworkBehaviour
             : 1f;
     public bool IsCrowbarExtractionActiveOrPending => IsCrowbarExtractionHeldOrPending;
     public EquippableItemSO CurrentActionItem => actionItem;
+    public bool? CurrentActionHit => currentActionHit;
+    public float CurrentActionPhaseInterpolatedNormalized
+    {
+        get
+        {
+            if (currentActionPhaseDuration <= 0f) return 1f;
+            float stepped = CurrentActionPhaseNormalized;
+            float betweenSteps = Mathf.Clamp(Time.time - Time.fixedTime, 0f, Time.fixedDeltaTime);
+            return Mathf.Clamp01(stepped + betweenSteps / currentActionPhaseDuration);
+        }
+    }
     
 
     private void Awake()
@@ -1212,6 +1224,7 @@ public partial class PlayerActionController : NetworkBehaviour
         currentActionPhaseTimer = 0f;
         currentActionPhaseDuration = 0f;
         actionItem = null;
+        currentActionHit = null;
         OnToolActionEnded?.Invoke(this, CreateToolEventArgs(
             canceledItem,
             canceledProfile,
@@ -1229,6 +1242,7 @@ public partial class PlayerActionController : NetworkBehaviour
     private void StartProfiledAction(EquippableItemSO selectedItem)
     {
         actionItem = selectedItem;
+        currentActionHit = null;
         if (!selectedItem.actionRepeatability)
         {
             performAction = false;
@@ -1264,8 +1278,10 @@ public partial class PlayerActionController : NetworkBehaviour
                     SetProfiledActionPhase(EquippableActionPhase.Strike);
                     break;
                 case EquippableActionPhase.Strike:
+                    EquippableItemSO strikingItem = actionItem;
                     ResolveProfiledImpact();
-                    SetProfiledActionPhase(EquippableActionPhase.ImpactFreeze);
+                    if (IsActionInProgress && currentActionPhase == EquippableActionPhase.Strike && actionItem == strikingItem)
+                        SetProfiledActionPhase(EquippableActionPhase.ImpactFreeze);
                     break;
                 case EquippableActionPhase.ImpactFreeze:
                     SetProfiledActionPhase(EquippableActionPhase.Recovery);
@@ -1325,6 +1341,8 @@ public partial class PlayerActionController : NetworkBehaviour
             }
         }
 
+        if (IsActionInProgress && currentActionPhase == EquippableActionPhase.Strike && actionItem == impactItem)
+            currentActionHit = hit;
         OnToolActionImpact?.Invoke(this, CreateToolEventArgs(
             impactItem,
             impactItem != null ? impactItem.actionProfile : null,
@@ -1342,6 +1360,7 @@ public partial class PlayerActionController : NetworkBehaviour
         currentActionPhaseTimer = 0f;
         currentActionPhaseDuration = 0f;
         actionItem = null;
+        currentActionHit = null;
         OnToolActionEnded?.Invoke(this, CreateToolEventArgs(
             completedItem,
             completedProfile,

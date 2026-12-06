@@ -603,7 +603,9 @@ public class PlayerFirstPersonArms : NetworkBehaviour
             out Vector3 profiledToolPosition,
             out Vector3 profiledToolEuler,
             out Vector3 profiledRightArmEuler,
-            out float profiledLeftArmWeight);
+            out float profiledLeftArmWeight,
+            out bool profiledSwingActive);
+        if (profiledSwingActive) actionCurve = 0f;
 
         Vector3 targetRootPosition = rootLocalPosition + new Vector3(sway, bob, 0f);
         Vector3 targetRootEuler = rootLocalEulerAngles;
@@ -642,7 +644,8 @@ public class PlayerFirstPersonArms : NetworkBehaviour
             isCarrying,
             isDowned,
             profiledRightArmEuler,
-            profiledLeftArmWeight);
+            profiledLeftArmWeight,
+            profiledSwingActive);
         UpdateToolPose(actionCurve, isDowned, profiledToolPosition, profiledToolEuler);
         UpdateArmPose(
             leftArmRoot,
@@ -652,7 +655,8 @@ public class PlayerFirstPersonArms : NetworkBehaviour
             isCarrying,
             isDowned,
             profiledRightArmEuler,
-            profiledLeftArmWeight);
+            profiledLeftArmWeight,
+            profiledSwingActive);
     }
 
     private static Vector3 ScaleHand(Vector3 original, bool crushedHands) => crushedHands
@@ -662,12 +666,14 @@ public class PlayerFirstPersonArms : NetworkBehaviour
         out Vector3 toolPosition,
         out Vector3 toolEuler,
         out Vector3 rightArmEuler,
-        out float leftArmWeight)
+        out float leftArmWeight,
+        out bool profiledSwingActive)
     {
         toolPosition = Vector3.zero;
         toolEuler = Vector3.zero;
         rightArmEuler = Vector3.zero;
         leftArmWeight = 0f;
+        profiledSwingActive = false;
 
         if (ropeToolController != null && ropeToolController.IsRopeSelected())
         {
@@ -709,28 +715,78 @@ public class PlayerFirstPersonArms : NetworkBehaviour
             return;
         }
 
-        float phaseProgress = playerActionController.CurrentActionPhaseNormalized;
+        profiledSwingActive = profile.useProfiledSwingPresentation;
+        float phaseProgress = profiledSwingActive
+            ? playerActionController.CurrentActionPhaseInterpolatedNormalized
+            : playerActionController.CurrentActionPhaseNormalized;
         switch (playerActionController.CurrentActionPhase)
         {
             case EquippableActionPhase.WindUp:
+                if (profiledSwingActive) phaseProgress = EquippableActionProfileSO.EvaluateNormalizedCurve(profile.windUpEaseOut, phaseProgress);
                 toolPosition = Vector3.Lerp(Vector3.zero, profile.toolWindUpPositionOffset, phaseProgress);
                 toolEuler = Vector3.Lerp(Vector3.zero, profile.toolWindUpEulerOffset, phaseProgress);
                 rightArmEuler = Vector3.Lerp(Vector3.zero, profile.rightArmWindUpEulerOffset, phaseProgress);
                 break;
             case EquippableActionPhase.Strike:
+                if (profiledSwingActive) phaseProgress = EquippableActionProfileSO.EvaluateNormalizedCurve(profile.strikeAcceleration, phaseProgress);
                 toolPosition = Vector3.Lerp(profile.toolWindUpPositionOffset, profile.toolImpactPositionOffset, phaseProgress);
                 toolEuler = Vector3.Lerp(profile.toolWindUpEulerOffset, profile.toolImpactEulerOffset, phaseProgress);
                 rightArmEuler = Vector3.Lerp(profile.rightArmWindUpEulerOffset, profile.rightArmImpactEulerOffset, phaseProgress);
                 break;
             case EquippableActionPhase.ImpactFreeze:
-                toolPosition = profile.toolImpactPositionOffset;
-                toolEuler = profile.toolImpactEulerOffset;
-                rightArmEuler = profile.rightArmImpactEulerOffset;
+                if (profiledSwingActive && playerActionController.CurrentActionHit == false)
+                {
+                    float follow = Mathf.Clamp01(profile.missFollowThroughFraction) * EquippableActionProfileSO.EvaluateNormalizedCurve(profile.recoveryEaseOut, phaseProgress);
+                    toolPosition = profile.toolImpactPositionOffset + (profile.toolImpactPositionOffset - profile.toolWindUpPositionOffset) * follow;
+                    toolEuler = profile.toolImpactEulerOffset + (profile.toolImpactEulerOffset - profile.toolWindUpEulerOffset) * follow;
+                    rightArmEuler = profile.rightArmImpactEulerOffset + (profile.rightArmImpactEulerOffset - profile.rightArmWindUpEulerOffset) * follow;
+                }
+                else
+                {
+                    toolPosition = profile.toolImpactPositionOffset;
+                    toolEuler = profile.toolImpactEulerOffset;
+                    rightArmEuler = profile.rightArmImpactEulerOffset;
+                }
                 break;
             case EquippableActionPhase.Recovery:
-                toolPosition = Vector3.Lerp(profile.toolImpactPositionOffset, Vector3.zero, phaseProgress);
-                toolEuler = Vector3.Lerp(profile.toolImpactEulerOffset, Vector3.zero, phaseProgress);
-                rightArmEuler = Vector3.Lerp(profile.rightArmImpactEulerOffset, Vector3.zero, phaseProgress);
+                if (profiledSwingActive && playerActionController.CurrentActionHit == true)
+                {
+                    const float reboundPhase = 0.15f;
+                    float reboundAmount = Mathf.Clamp01(profile.hitReboundFraction);
+                    if (phaseProgress < reboundPhase)
+                    {
+                        float rebound = reboundAmount * EquippableActionProfileSO.EvaluateNormalizedCurve(
+                            profile.recoveryEaseOut, phaseProgress / reboundPhase);
+                        toolPosition = profile.toolImpactPositionOffset - (profile.toolImpactPositionOffset - profile.toolWindUpPositionOffset) * rebound;
+                        toolEuler = profile.toolImpactEulerOffset - (profile.toolImpactEulerOffset - profile.toolWindUpEulerOffset) * rebound;
+                        rightArmEuler = profile.rightArmImpactEulerOffset - (profile.rightArmImpactEulerOffset - profile.rightArmWindUpEulerOffset) * rebound;
+                    }
+                    else
+                    {
+                        float rest = EquippableActionProfileSO.EvaluateNormalizedCurve(
+                            profile.recoveryEaseOut, (phaseProgress - reboundPhase) / (1f - reboundPhase));
+                        Vector3 reboundPosition = profile.toolImpactPositionOffset - (profile.toolImpactPositionOffset - profile.toolWindUpPositionOffset) * reboundAmount;
+                        Vector3 reboundEuler = profile.toolImpactEulerOffset - (profile.toolImpactEulerOffset - profile.toolWindUpEulerOffset) * reboundAmount;
+                        Vector3 reboundArmEuler = profile.rightArmImpactEulerOffset - (profile.rightArmImpactEulerOffset - profile.rightArmWindUpEulerOffset) * reboundAmount;
+                        toolPosition = Vector3.Lerp(reboundPosition, Vector3.zero, rest);
+                        toolEuler = Vector3.Lerp(reboundEuler, Vector3.zero, rest);
+                        rightArmEuler = Vector3.Lerp(reboundArmEuler, Vector3.zero, rest);
+                    }
+                }
+                else if (profiledSwingActive)
+                {
+                    float follow = Mathf.Clamp01(profile.missFollowThroughFraction);
+                    float rest = EquippableActionProfileSO.EvaluateNormalizedCurve(profile.recoveryEaseOut, phaseProgress);
+                    toolPosition = Vector3.Lerp(profile.toolImpactPositionOffset + (profile.toolImpactPositionOffset - profile.toolWindUpPositionOffset) * follow, Vector3.zero, rest);
+                    toolEuler = Vector3.Lerp(profile.toolImpactEulerOffset + (profile.toolImpactEulerOffset - profile.toolWindUpEulerOffset) * follow, Vector3.zero, rest);
+                    rightArmEuler = Vector3.Lerp(profile.rightArmImpactEulerOffset + (profile.rightArmImpactEulerOffset - profile.rightArmWindUpEulerOffset) * follow, Vector3.zero, rest);
+                }
+                else
+                {
+                    toolPosition = Vector3.Lerp(profile.toolImpactPositionOffset, Vector3.zero, phaseProgress);
+                    toolEuler = Vector3.Lerp(profile.toolImpactEulerOffset, Vector3.zero, phaseProgress);
+                    rightArmEuler = Vector3.Lerp(profile.rightArmImpactEulerOffset, Vector3.zero, phaseProgress);
+                }
                 break;
         }
 
@@ -745,10 +801,20 @@ public class PlayerFirstPersonArms : NetworkBehaviour
         bool isCarrying,
         bool isDowned,
         Vector3 profiledRightArmEuler,
-        float profiledLeftArmWeight)
+        float profiledLeftArmWeight,
+        bool applyProfiledPoseImmediately)
     {
         if (armRoot == null)
         {
+            return;
+        }
+
+        if (isLeft && applyProfiledPoseImmediately && twoHandedGripBlend >= 0.999f &&
+            ShouldUseTwoHandedGrip(isCarrying, isDowned) &&
+            TryGetTwoHandedGripPose(out Vector3 profiledGripPosition, out Quaternion profiledGripRotation))
+        {
+            armRoot.localPosition = profiledGripPosition;
+            armRoot.localRotation = profiledGripRotation;
             return;
         }
 
@@ -790,8 +856,16 @@ public class PlayerFirstPersonArms : NetworkBehaviour
             return;
         }
 
-        armRoot.localPosition = Vector3.Lerp(armRoot.localPosition, targetPosition, Time.deltaTime * poseLerpSpeed);
-        armRoot.localRotation = Quaternion.Slerp(armRoot.localRotation, Quaternion.Euler(targetEuler), Time.deltaTime * poseLerpSpeed);
+        if (applyProfiledPoseImmediately)
+        {
+            armRoot.localPosition = targetPosition;
+            armRoot.localRotation = Quaternion.Euler(targetEuler);
+        }
+        else
+        {
+            armRoot.localPosition = Vector3.Lerp(armRoot.localPosition, targetPosition, Time.deltaTime * poseLerpSpeed);
+            armRoot.localRotation = Quaternion.Slerp(armRoot.localRotation, Quaternion.Euler(targetEuler), Time.deltaTime * poseLerpSpeed);
+        }
     }
 
     private bool ShouldUseTwoHandedGrip(bool isCarrying, bool isDowned)

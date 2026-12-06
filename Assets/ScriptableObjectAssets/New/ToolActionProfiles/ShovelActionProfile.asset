@@ -12,22 +12,98 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9f8c4b31a7d842c89e39f74a91bf1062, type: 3}
   m_Name: ShovelActionProfile
   m_EditorClassIdentifier: Assembly-CSharp::EquippableActionProfileSO
-  windUpDuration: 0.22
-  strikeDuration: 0.18
-  impactFreezeDuration: 0.04
-  recoveryDuration: 0.3
+  windUpDuration: 0.245
+  strikeDuration: 0.125
+  impactFreezeDuration: 0.045
+  recoveryDuration: 0.325
   toolWindUpPositionOffset: {x: 0.03, y: 0.08, z: -0.05}
   toolWindUpEulerOffset: {x: -35, y: 0, z: 15}
-  toolImpactPositionOffset: {x: 0, y: -0.08, z: 0.18}
-  toolImpactEulerOffset: {x: 48, y: 0, z: -8}
+  toolImpactPositionOffset: {x: 0, y: 0.04, z: 0.18}
+  toolImpactEulerOffset: {x: 60, y: 0, z: -8}
   rightArmWindUpEulerOffset: {x: -28, y: 0, z: 12}
-  rightArmImpactEulerOffset: {x: 40, y: 0, z: -8}
+  rightArmImpactEulerOffset: {x: -22, y: 0, z: -8}
   leftArmActionWeight: 0.45
+  useProfiledSwingPresentation: 1
+  windUpEaseOut:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 2
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  strikeAcceleration:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 2
+      outSlope: 2
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  recoveryEaseOut:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 2
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  hitReboundFraction: 0.1
+  missFollowThroughFraction: 0.16
   movementMultiplierDuringAction: 0.85
   cameraKickPosition: {x: 0, y: -0.003, z: -0.005}
   cameraKickEuler: {x: 0.4, y: 0, z: 0}
   cameraKickRecoveryDuration: 0.13
   impactFeedbackStrength: 0.85
+  crowbarExtractionDuration: 1.5
   swingClip: {fileID: 0}
   swingVolume: 0.55
   swingPitch: 0.95

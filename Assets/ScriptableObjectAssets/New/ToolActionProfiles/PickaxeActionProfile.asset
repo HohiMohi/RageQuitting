@@ -12,22 +12,98 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 9f8c4b31a7d842c89e39f74a91bf1062, type: 3}
   m_Name: PickaxeActionProfile
   m_EditorClassIdentifier: Assembly-CSharp::EquippableActionProfileSO
-  windUpDuration: 0.28
-  strikeDuration: 0.18
+  windUpDuration: 0.3
+  strikeDuration: 0.14
   impactFreezeDuration: 0.06
-  recoveryDuration: 0.36
+  recoveryDuration: 0.38
   toolWindUpPositionOffset: {x: 0, y: 0.1, z: -0.08}
   toolWindUpEulerOffset: {x: -55, y: 0, z: 0}
-  toolImpactPositionOffset: {x: 0, y: -0.07, z: 0.16}
+  toolImpactPositionOffset: {x: 0, y: 0.02, z: 0.16}
   toolImpactEulerOffset: {x: 70, y: 0, z: 0}
   rightArmWindUpEulerOffset: {x: -45, y: 0, z: 0}
-  rightArmImpactEulerOffset: {x: 58, y: 0, z: 0}
+  rightArmImpactEulerOffset: {x: 12, y: 0, z: 0}
   leftArmActionWeight: 0.55
+  useProfiledSwingPresentation: 1
+  windUpEaseOut:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 2
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  strikeAcceleration:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 2
+      outSlope: 2
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  recoveryEaseOut:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 2
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  hitReboundFraction: 0.1
+  missFollowThroughFraction: 0.16
   movementMultiplierDuringAction: 0.78
   cameraKickPosition: {x: 0, y: -0.006, z: -0.01}
   cameraKickEuler: {x: 0.8, y: 0, z: 0}
   cameraKickRecoveryDuration: 0.16
   impactFeedbackStrength: 1.2
+  crowbarExtractionDuration: 1.5
   swingClip: {fileID: 0}
   swingVolume: 0.65
   swingPitch: 0.8

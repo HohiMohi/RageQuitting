@@ -27,6 +27,14 @@ public class EquippableActionProfileSO : ScriptableObject
     public Vector3 rightArmImpactEulerOffset;
     [Range(0f, 1f)] public float leftArmActionWeight = 0.35f;
 
+    [Header("Profiled swing presentation")]
+    public bool useProfiledSwingPresentation;
+    public AnimationCurve windUpEaseOut = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(1f, 1f));
+    public AnimationCurve strikeAcceleration = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(1f, 1f));
+    public AnimationCurve recoveryEaseOut = new AnimationCurve(new Keyframe(0f, 0f), new Keyframe(1f, 1f));
+    [Range(0f, 1f)] public float hitReboundFraction = 0.03f;
+    [Range(0f, 1f)] public float missFollowThroughFraction = 0.08f;
+
     [Header("Movement and camera")]
     [Range(0f, 1f)] public float movementMultiplierDuringAction = 0.9f;
     public Vector3 cameraKickPosition;
@@ -52,5 +60,11 @@ public class EquippableActionProfileSO : ScriptableObject
             EquippableActionPhase.Recovery => Mathf.Max(0f, recoveryDuration),
             _ => 0f
         };
+    }
+
+    public static float EvaluateNormalizedCurve(AnimationCurve curve, float normalizedTime)
+    {
+        float time = Mathf.Clamp01(normalizedTime);
+        return curve == null || curve.length == 0 ? time : Mathf.Clamp01(curve.Evaluate(time));
     }
 }
