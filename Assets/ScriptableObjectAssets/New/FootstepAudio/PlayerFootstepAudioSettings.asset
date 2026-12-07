@@ -1,0 +1,56 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 2026cbfe7419b7c4cbb66031ca7dd1fd, type: 3}
+  m_Name: PlayerFootstepAudioSettings
+  m_EditorClassIdentifier: Assembly-CSharp::FootstepAudioSettings
+  soil: {fileID: 11400000, guid: faf9a2f31a0444041ab6b6d176d6ccf5, type: 2}
+  terrainProfiles:
+  - layer: {fileID: 8574412962073106934, guid: 2cc512997d28bbf47846d984925732ca, type: 2}
+    profile: {fileID: 11400000, guid: bfd4f665b8c90144f9513f83c78b8770, type: 2}
+  - layer: {fileID: 8574412962073106934, guid: 02f790b105ce7b949af1e0e184d01207, type: 2}
+    profile: {fileID: 11400000, guid: faf9a2f31a0444041ab6b6d176d6ccf5, type: 2}
+  mudClips:
+  - {fileID: 8300000, guid: 806f6887161b88d4880c6c5999993fb5, type: 3}
+  - {fileID: 8300000, guid: 7a8fc1ed649e104469f1028e1d8cb83a, type: 3}
+  - {fileID: 8300000, guid: 58c179680deaeb0479f66a8385198cf4, type: 3}
+  mudHighPacingThreshold: 0.5
+  stepsPerLowMudSound: 3
+  maximumMudGain: 0.45
+  mudGainByAmount:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 1
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 1
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  landingClip: {fileID: 8300000, guid: ff697d3070687ce4583faa0561a145a2, type: 3}
+  landingGain: 0.75
+  remoteMinimumDistance: 1
+  remoteMaximumDistance: 12
+  remoteMinimumStepInterval: 0.1

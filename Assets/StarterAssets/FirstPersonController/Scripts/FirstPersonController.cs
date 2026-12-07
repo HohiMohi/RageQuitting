@@ -18,11 +18,14 @@ namespace StarterAssets
 		public event EventHandler OnJumpStarted;
 		public event EventHandler<LandedEventArgs> OnLanded;
 		public event EventHandler<FootstepEventArgs> OnFootstep;
+		public event EventHandler<LandedEventArgs> OnConfirmedGroundContact;
 		public event EventHandler<SharedCarryExhaustionWarningChangedEventArgs> OnSharedCarryExhaustionWarningChanged;
 
 		public class LandedEventArgs : EventArgs
 		{
 			public float ImpactSpeed;
+			public Vector3 Position;
+			public Collider GroundCollider;
 		}
 
 		public class FootstepEventArgs : EventArgs
@@ -104,6 +107,8 @@ namespace StarterAssets
 		private Vector3 _horizontalVelocity;
 		private float _mostNegativeAirVelocity;
 		private float _footstepDistanceAccumulator;
+		private float _presentationAirborneTimer;
+		private bool _wasSupportedAfterMove = true;
 		private bool _isSprinting = false;
 		private bool _sprintBlockedUntilNewPress;
 		private bool _isJumpPerformed = false;
@@ -163,6 +168,7 @@ namespace StarterAssets
 		private PlayerConcreteTrapController _concreteTrapController;
 		
 		private const float _threshold = 0.01f;
+		private static readonly RaycastHit[] GroundContactHits = new RaycastHit[16];
 
 		public float VerticalVelocity => _verticalVelocity;
 		public Vector3 HorizontalVelocity => _horizontalVelocity;
@@ -242,6 +248,7 @@ namespace StarterAssets
 		{
 			_bodyYawVelocity = 0f;
 			_looseSoilImmersion = 0f;
+			ResetFootstepState();
 		}
 
 		private void OnDestroy()
@@ -443,6 +450,7 @@ namespace StarterAssets
 			bool tumbleweedCaptured = _temporaryStatusController != null && _temporaryStatusController.IsTumbleweedCaptured;
 			if (tumbleweedCaptured)
 			{
+				ResetFootstepState();
 				_verticalVelocity = 0f;
 				_horizontalVelocity = Vector3.zero;
 				_isSprinting = false;
@@ -619,6 +627,7 @@ namespace StarterAssets
 		{
 			if (_controller == null || !_controller.enabled)
 			{
+				ResetFootstepState();
 				_isSprinting = false;
 				_isJumpPerformed = false;
 				_horizontalVelocity = Vector3.zero;
@@ -627,6 +636,7 @@ namespace StarterAssets
 
 			if (IsBeingCarried())
 			{
+				ResetFootstepState();
 				_isSprinting = false;
 				_isJumpPerformed = false;
 				_horizontalVelocity = Vector3.zero;
@@ -635,6 +645,7 @@ namespace StarterAssets
 
 			if (_concreteTrapController != null && _concreteTrapController.BlocksGameplayInput)
 			{
+				ResetFootstepState();
 				_isSprinting = false;
 				_isJumpPerformed = false;
 				_horizontalVelocity = Vector3.zero;
@@ -650,6 +661,7 @@ namespace StarterAssets
 				_isJumpPerformed = false;
 				if (_playerInputNew.IsSingleCarryPlacementMovementBlocked)
 				{
+					ResetFootstepState();
 					_horizontalVelocity = Vector3.zero;
 					_controller.Move(Vector3.up * _verticalVelocity * Time.deltaTime);
 					return;
@@ -658,6 +670,7 @@ namespace StarterAssets
 
 			if (_temporaryStatusController != null && _temporaryStatusController.BlocksControls)
 			{
+				ResetFootstepState();
 				_isSprinting = false;
 				_isJumpPerformed = false;
 				_horizontalVelocity = Vector3.zero;
@@ -667,6 +680,7 @@ namespace StarterAssets
 
 			if (_wheelbarrowController != null && _wheelbarrowController.BlocksStandardMovement)
 			{
+				ResetFootstepState();
 				_isSprinting = false;
 				_isJumpPerformed = false;
 				_horizontalVelocity = Vector3.zero;
@@ -677,6 +691,7 @@ namespace StarterAssets
 
 			if (_ropeConstraintController != null && _ropeConstraintController.IsSuspended)
 			{
+				ResetFootstepState();
 				_isSprinting = false;
 				_isJumpPerformed = false;
 				return;
@@ -684,12 +699,14 @@ namespace StarterAssets
 
 			if (IsDowned())
 			{
+				ResetFootstepState();
 				MoveWhileDowned();
 				return;
 			}
 
 			if (_playerInteractionNew != null && _playerInteractionNew.IsFlexibleSaplingInteractionActive)
 			{
+				ResetFootstepState();
 				_isSprinting = false;
 				_isJumpPerformed = false;
 				_horizontalVelocity = Vector3.zero;
@@ -698,6 +715,7 @@ namespace StarterAssets
 
 			if (_playerInteractionNew != null && _playerInteractionNew.IsSharedCarryMovementActive)
 			{
+				ResetFootstepState();
 				MoveDuringSharedCarry();
 				return;
 			}
@@ -732,11 +750,12 @@ namespace StarterAssets
 			_horizontalVelocity = Vector3.MoveTowards(_horizontalVelocity, desiredVelocity, acceleration * Time.deltaTime);
 
 			Vector3 positionBeforeMove = transform.position;
-			_controller.Move((_horizontalVelocity + Vector3.up * _verticalVelocity) * Time.deltaTime);
+			CollisionFlags movementFlags = _controller.Move((_horizontalVelocity + Vector3.up * _verticalVelocity) * Time.deltaTime);
 			Vector3 actualHorizontalDelta = transform.position - positionBeforeMove;
 			actualHorizontalDelta.y = 0f;
 			_horizontalVelocity = actualHorizontalDelta / Mathf.Max(Time.deltaTime, 0.0001f);
-			UpdateFootsteps(positionBeforeMove, transform.position);
+			bool landedThisFrame = UpdateSupportedContact(movementFlags);
+			UpdateFootsteps(positionBeforeMove, transform.position, movementFlags, landedThisFrame);
 
 			if (moveInput != Vector2.zero && IsSprinting)
 			{
@@ -770,11 +789,11 @@ namespace StarterAssets
 			return Mathf.Max(0f, groundAcceleration);
 		}
 
-		private void UpdateFootsteps(Vector3 previousPosition, Vector3 currentPosition)
+		private void UpdateFootsteps(Vector3 previousPosition, Vector3 currentPosition, CollisionFlags movementFlags, bool landedThisFrame)
 		{
-			if (!Grounded || HorizontalSpeed < 0.2f)
+			if (landedThisFrame || (movementFlags & CollisionFlags.Below) == 0 || !Grounded || HorizontalSpeed < 0.2f)
 			{
-				_footstepDistanceAccumulator = 0f;
+				ResetFootstepRhythm();
 				return;
 			}
 
@@ -790,10 +809,15 @@ namespace StarterAssets
 			_footstepDistanceAccumulator %= stepDistance;
 			Collider groundCollider = null;
 			Vector3 footstepPosition = transform.position;
-			if (Physics.Raycast(transform.position + Vector3.up * 0.25f, Vector3.down, out RaycastHit hit, 2f, GroundLayers, QueryTriggerInteraction.Ignore))
+			if (TryFindGroundContact(transform.position + Vector3.up * 0.25f, 2f, GroundLayers, out RaycastHit hit))
 			{
 				groundCollider = hit.collider;
 				footstepPosition = hit.point;
+			}
+			else
+			{
+				ResetFootstepRhythm();
+				return;
 			}
 
 			OnFootstep?.Invoke(this, new FootstepEventArgs
@@ -802,6 +826,68 @@ namespace StarterAssets
 				GroundCollider = groundCollider,
 				IsSprinting = IsSprinting
 			});
+		}
+
+		private bool UpdateSupportedContact(CollisionFlags movementFlags)
+		{
+			bool supported = (movementFlags & CollisionFlags.Below) != 0;
+			if (!supported)
+			{
+				_presentationAirborneTimer += Time.deltaTime;
+				_wasSupportedAfterMove = false;
+				return false;
+			}
+
+			if (!_wasSupportedAfterMove && _presentationAirborneTimer >= 0.12f)
+			{
+				if (TryFindGroundContact(transform.position + Vector3.up * 0.25f, 2f, GroundLayers, out RaycastHit landingHit))
+				{
+					OnConfirmedGroundContact?.Invoke(this, new LandedEventArgs
+					{
+						ImpactSpeed = Mathf.Abs(Mathf.Min(0f, _mostNegativeAirVelocity)),
+						Position = landingHit.point,
+						GroundCollider = landingHit.collider
+					});
+					ResetFootstepRhythm();
+					_wasSupportedAfterMove = true;
+					_presentationAirborneTimer = 0f;
+					return true;
+				}
+			}
+
+			_wasSupportedAfterMove = true;
+			_presentationAirborneTimer = 0f;
+			return false;
+		}
+
+		private bool TryFindGroundContact(Vector3 origin, float distance, LayerMask mask, out RaycastHit closestHit)
+		{
+			closestHit = default;
+			int hitCount = Physics.RaycastNonAlloc(origin, Vector3.down, GroundContactHits, distance, mask, QueryTriggerInteraction.Ignore);
+			float closestDistance = float.PositiveInfinity;
+			for (int i = 0; i < hitCount; i++)
+			{
+				RaycastHit hit = GroundContactHits[i];
+				if (hit.collider == null || hit.collider.transform == transform
+					|| hit.collider.transform.IsChildOf(transform) || hit.normal.y < 0.35f)
+					continue;
+				if (hit.distance < closestDistance)
+				{
+					closestDistance = hit.distance;
+					closestHit = hit;
+				}
+			}
+
+			return closestDistance < float.PositiveInfinity;
+		}
+
+		private void ResetFootstepRhythm() => _footstepDistanceAccumulator = 0f;
+
+		private void ResetFootstepState()
+		{
+			ResetFootstepRhythm();
+			_presentationAirborneTimer = 0f;
+			_wasSupportedAfterMove = true;
 		}
 
 		private void MoveWhileDowned()
@@ -988,6 +1074,8 @@ namespace StarterAssets
 					float effectiveJumpHeight = JumpHeight * Mathf.Lerp(1f,
 						Mathf.Clamp01(jumpHeightMultiplier), _looseSoilImmersion);
 					_verticalVelocity = Mathf.Sqrt(effectiveJumpHeight * -2f * Gravity);
+					ResetFootstepState();
+					_wasSupportedAfterMove = false;
 					_isJumpPerformed = false;
 					OnJumpStarted?.Invoke(this, EventArgs.Empty);
 				}
@@ -1199,6 +1287,7 @@ namespace StarterAssets
 
 		public void ResetMovementAfterForcedPlacement()
 		{
+			ResetFootstepState();
 			_horizontalVelocity = Vector3.zero;
 			_verticalVelocity = Grounded ? -2f : 0f;
 			_mostNegativeAirVelocity = 0f;

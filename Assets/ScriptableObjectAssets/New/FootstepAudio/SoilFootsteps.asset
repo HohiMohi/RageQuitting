@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1e6d5d84dcdb8e342926880db9ab1ddf, type: 3}
+  m_Name: SoilFootsteps
+  m_EditorClassIdentifier: Assembly-CSharp::FootstepSurfaceProfile
+  clips:
+  - {fileID: 8300000, guid: 7bdd6c70b2452e649a19009d51c341ea, type: 3}
+  - {fileID: 8300000, guid: c149fa2f55a25eb4dbcc2ad09fc3897d, type: 3}
+  - {fileID: 8300000, guid: 89998b7851aa5504bb26261d1c163df0, type: 3}
+  baseGain: 0.7

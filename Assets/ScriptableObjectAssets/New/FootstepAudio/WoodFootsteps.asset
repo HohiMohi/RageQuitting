@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 1e6d5d84dcdb8e342926880db9ab1ddf, type: 3}
+  m_Name: WoodFootsteps
+  m_EditorClassIdentifier: Assembly-CSharp::FootstepSurfaceProfile
+  clips:
+  - {fileID: 8300000, guid: 74f7133b1aee43d4590a79d7f59fa366, type: 3}
+  - {fileID: 8300000, guid: 49d664cf10056e44d83f4bfc9a9f6674, type: 3}
+  - {fileID: 8300000, guid: dc65bc5f384091c42a1941b032e795e8, type: 3}
+  baseGain: 0.72
