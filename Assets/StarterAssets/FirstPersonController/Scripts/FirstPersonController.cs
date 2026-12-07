@@ -109,6 +109,7 @@ namespace StarterAssets
 		private float _footstepDistanceAccumulator;
 		private float _presentationAirborneTimer;
 		private bool _wasSupportedAfterMove = true;
+		private bool _wasInSharedCarryMovement;
 		private bool _isSprinting = false;
 		private bool _sprintBlockedUntilNewPress;
 		private bool _isJumpPerformed = false;
@@ -248,6 +249,7 @@ namespace StarterAssets
 		{
 			_bodyYawVelocity = 0f;
 			_looseSoilImmersion = 0f;
+			_wasInSharedCarryMovement = false;
 			ResetFootstepState();
 		}
 
@@ -715,9 +717,14 @@ namespace StarterAssets
 
 			if (_playerInteractionNew != null && _playerInteractionNew.IsSharedCarryMovementActive)
 			{
-				ResetFootstepState();
 				MoveDuringSharedCarry();
 				return;
+			}
+
+			if (_wasInSharedCarryMovement)
+			{
+				_wasInSharedCarryMovement = false;
+				ResetFootstepRhythm();
 			}
 
 			Vector2 moveInput = Vector2.ClampMagnitude(_playerInputNew.GetMoveVectorValue(), 1f);
@@ -791,7 +798,15 @@ namespace StarterAssets
 
 		private void UpdateFootsteps(Vector3 previousPosition, Vector3 currentPosition, CollisionFlags movementFlags, bool landedThisFrame)
 		{
-			if (landedThisFrame || (movementFlags & CollisionFlags.Below) == 0 || !Grounded || HorizontalSpeed < 0.2f)
+			UpdateFootstepsFromMove(previousPosition, currentPosition, movementFlags, landedThisFrame,
+				HorizontalSpeed, false, false);
+		}
+
+		private void UpdateFootstepsFromMove(Vector3 previousPosition, Vector3 currentPosition, CollisionFlags movementFlags,
+			bool landedThisFrame, float measuredHorizontalSpeed, bool useMoveSupport, bool forceWalkStride)
+		{
+			if (landedThisFrame || (movementFlags & CollisionFlags.Below) == 0
+				|| !useMoveSupport && !Grounded || measuredHorizontalSpeed < 0.2f)
 			{
 				ResetFootstepRhythm();
 				return;
@@ -800,7 +815,7 @@ namespace StarterAssets
 			Vector3 horizontalDelta = currentPosition - previousPosition;
 			horizontalDelta.y = 0f;
 			_footstepDistanceAccumulator += horizontalDelta.magnitude;
-			float stepDistance = Mathf.Max(0.1f, IsSprinting ? sprintStepDistance : walkStepDistance);
+			float stepDistance = Mathf.Max(0.1f, !forceWalkStride && IsSprinting ? sprintStepDistance : walkStepDistance);
 			if (_footstepDistanceAccumulator < stepDistance)
 			{
 				return;
@@ -824,7 +839,7 @@ namespace StarterAssets
 			{
 				Position = footstepPosition,
 				GroundCollider = groundCollider,
-				IsSprinting = IsSprinting
+				IsSprinting = !forceWalkStride && IsSprinting
 			});
 		}
 
@@ -900,6 +915,14 @@ namespace StarterAssets
 
 		private void MoveDuringSharedCarry()
 		{
+			if (!_wasInSharedCarryMovement)
+			{
+				ResetFootstepState();
+				_wasInSharedCarryMovement = true;
+			}
+			Vector3 positionBeforeMove = transform.position;
+			bool forcedSnap = false;
+
 			Vector2 moveInput = _playerInputNew.GetMoveVectorValue();
 			Vector3 worldTranslationInput = GetSharedCarryWorldTranslationInput(moveInput.y);
 			Vector3 worldLateralInput = GetSharedCarryWorldLateralInput(moveInput.x);
@@ -930,6 +953,7 @@ namespace StarterAssets
 				Vector3 attachCorrection = _playerInteractionNew.GetSharedCarryAnchorCorrection();
 				if (attachCorrection.magnitude > sharedCarryAttachSnapDistance)
 				{
+					forcedSnap = true;
 					_controller.Move(attachCorrection);
 				}
 				else
@@ -939,8 +963,28 @@ namespace StarterAssets
 				}
 			}
 
-			_controller.Move(new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime);
+			Vector3 verticalMovement = new Vector3(0.0f, _verticalVelocity, 0.0f) * Time.deltaTime;
+			CollisionFlags movementFlags = _controller.Move(verticalMovement);
+			if (verticalMovement.sqrMagnitude <= 0.000001f
+				&& (movementFlags & CollisionFlags.Below) == 0
+				&& TryFindGroundContact(_controller.transform.TransformPoint(_controller.center
+					+ Vector3.down * (_controller.height * 0.5f) + Vector3.up * 0.08f), 0.16f, GroundLayers, out _))
+				movementFlags |= CollisionFlags.Below;
 			_horizontalVelocity = Vector3.zero;
+			if (forcedSnap)
+			{
+				ResetFootstepRhythm();
+				_presentationAirborneTimer = 0f;
+				_wasSupportedAfterMove = true;
+				return;
+			}
+
+			bool landedThisFrame = UpdateSupportedContact(movementFlags);
+			Vector3 actualHorizontalDelta = transform.position - positionBeforeMove;
+			actualHorizontalDelta.y = 0f;
+			float measuredSpeed = actualHorizontalDelta.magnitude / Mathf.Max(Time.deltaTime, 0.0001f);
+			UpdateFootstepsFromMove(positionBeforeMove, transform.position, movementFlags, landedThisFrame,
+				measuredSpeed, true, true);
 		}
 
 		private void ApplyExternalImpulseMovement()
@@ -1288,6 +1332,7 @@ namespace StarterAssets
 		public void ResetMovementAfterForcedPlacement()
 		{
 			ResetFootstepState();
+			_wasInSharedCarryMovement = false;
 			_horizontalVelocity = Vector3.zero;
 			_verticalVelocity = Grounded ? -2f : 0f;
 			_mostNegativeAirVelocity = 0f;

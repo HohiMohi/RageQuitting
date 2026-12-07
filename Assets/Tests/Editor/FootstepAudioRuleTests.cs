@@ -4,13 +4,16 @@ using System.Reflection;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace RageQuitting.Tests.Editor
 {
     public sealed class FootstepAudioRuleTests
     {
         private int stepCount;
+        private bool lastStepWasSprinting;
         [Test]
         public void SurfaceProfile_SkipsPreviousClipWhenAnotherIsAvailable()
         {
@@ -143,6 +146,107 @@ namespace RageQuitting.Tests.Editor
         }
 
         [Test]
+        public void GeneratedSettings_ResolveWaterOnlyForWadingSupportInsideWaterBelowSurface()
+        {
+            const string settingsPath = "Assets/ScriptableObjectAssets/New/FootstepAudio/PlayerFootstepAudioSettings.asset";
+            Type settingsType = FindRuntimeType("FootstepAudioSettings");
+            UnityEngine.Object settings = AssetDatabase.LoadAssetAtPath(settingsPath, settingsType);
+            object waterProfile = settingsType.GetProperty("Water").GetValue(settings);
+            object soilProfile = settingsType.GetProperty("Soil").GetValue(settings);
+            Assert.That(waterProfile, Is.Not.Null);
+            Assert.That(settingsType.GetProperty("LooseSoil").GetValue(settings), Is.Not.Null);
+
+            GameObject bodyObject = new GameObject("Footstep water resolver test body");
+            GameObject supportObject = new GameObject("Footstep water resolver support");
+            try
+            {
+                BoxCollider volume = bodyObject.AddComponent<BoxCollider>();
+                volume.center = new Vector3(0f, -2.5f, 0f);
+                volume.size = new Vector3(10f, 5f, 10f);
+                Component body = bodyObject.AddComponent(FindRuntimeType("WaterBody"));
+                SetPrivateField(body.GetType(), body, "gameplayVolume", volume);
+                body.GetType().GetMethod("OnEnable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(body, null);
+                Collider support = supportObject.AddComponent<BoxCollider>();
+                MethodInfo resolve = settingsType.GetMethod("ResolveStep");
+                Type waterStateType = FindRuntimeType("WaterExposureState");
+                object wading = Enum.ToObject(waterStateType, 1);
+                object unsafeState = Enum.ToObject(waterStateType, 2);
+
+                Assert.That(resolve.Invoke(settings, new object[] { support, new Vector3(0f, -1f, 0f), wading }), Is.SameAs(waterProfile));
+                Assert.That(resolve.Invoke(settings, new object[] { support, new Vector3(0f, -1f, 0f), unsafeState }), Is.SameAs(soilProfile));
+                Assert.That(resolve.Invoke(settings, new object[] { support, new Vector3(0f, 0.1f, 0f), wading }), Is.SameAs(soilProfile), "support above the water surface keeps its authored base surface");
+                Assert.That(resolve.Invoke(settings, new object[] { support, new Vector3(20f, -1f, 0f), wading }), Is.SameAs(soilProfile), "support outside the active water body uses fallback soil");
+                Assert.That(resolve.Invoke(settings, new object[] { null, new Vector3(0f, -1f, 0f), wading }), Is.SameAs(soilProfile), "water needs a confirmed support collider");
+
+                bodyObject.SetActive(false);
+                body.GetType().GetMethod("OnDisable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(body, null);
+                Assert.That(resolve.Invoke(settings, new object[] { support, new Vector3(0f, -1f, 0f), wading }), Is.SameAs(soilProfile), "disabled water bodies do not override the support surface");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(bodyObject);
+                UnityEngine.Object.DestroyImmediate(supportObject);
+            }
+        }
+
+        [Test]
+        public void GeneratedSettings_UseLooseSoilOnlyForActiveImmersedSupportCells()
+        {
+            const string stage02Path = "Assets/Experiments/TutorialTerrainStage02/Scenes/TutorialTerrainStage02.unity";
+            Type settingsType = FindRuntimeType("FootstepAudioSettings");
+            UnityEngine.Object settings = AssetDatabase.LoadAssetAtPath("Assets/ScriptableObjectAssets/New/FootstepAudio/PlayerFootstepAudioSettings.asset", settingsType);
+            object looseSoilProfile = settingsType.GetProperty("LooseSoil").GetValue(settings);
+            object waterProfile = settingsType.GetProperty("Water").GetValue(settings);
+            object soilProfile = settingsType.GetProperty("Soil").GetValue(settings);
+            Scene stage = EditorSceneManager.OpenPreviewScene(stage02Path);
+            Component field = null;
+            GameObject waterObject = null;
+            try
+            {
+                Type volumeType = FindRuntimeType("FoundationExcavationVolume");
+                Component volume = Resources.FindObjectsOfTypeAll(volumeType).Cast<Component>().First(c => c.gameObject.scene == stage);
+                field = (Component)volumeType.GetProperty("LooseSoilField").GetValue(volume);
+                Collider support = (Collider)new SerializedObject(volume).FindProperty("soilSupportCollider").objectReferenceValue;
+                Assert.That(field, Is.Not.Null);
+                Assert.That(support, Is.Not.Null);
+                Type fieldType = field.GetType();
+                fieldType.GetMethod("Initialize").Invoke(field, new object[] { 6.5f, 4f, 0.2f, 0.4f, 0.4f, 6f });
+                fieldType.GetMethod("SetSurfaceState").Invoke(field, new object[] { true, null });
+                fieldType.GetMethod("OnEnable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(field, null);
+                Vector3 immersedPoint = field.transform.TransformPoint(new Vector3(0f, 0.1f, 0f));
+                MethodInfo resolve = settingsType.GetMethod("ResolveStep");
+                object noWater = Enum.ToObject(FindRuntimeType("WaterExposureState"), 0);
+                Assert.That(resolve.Invoke(settings, new object[] { support, immersedPoint, noWater }), Is.SameAs(looseSoilProfile));
+
+                waterObject = new GameObject("Footstep water over loose soil test body");
+                waterObject.transform.position = immersedPoint + Vector3.up * 0.3f;
+                BoxCollider waterVolume = waterObject.AddComponent<BoxCollider>();
+                waterVolume.center = Vector3.down * 0.2f;
+                waterVolume.size = new Vector3(2f, 1f, 2f);
+                Component body = waterObject.AddComponent(FindRuntimeType("WaterBody"));
+                SetPrivateField(body.GetType(), body, "gameplayVolume", waterVolume);
+                body.GetType().GetMethod("OnEnable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(body, null);
+                object wading = Enum.ToObject(FindRuntimeType("WaterExposureState"), 1);
+                Assert.That(resolve.Invoke(settings, new object[] { support, immersedPoint, wading }), Is.SameAs(waterProfile), "wading water replaces loose soil when the confirmed point is submerged");
+                waterObject.SetActive(false);
+                body.GetType().GetMethod("OnDisable", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(body, null);
+
+                fieldType.GetMethod("Clear").Invoke(field, null);
+                Assert.That(resolve.Invoke(settings, new object[] { support, immersedPoint, noWater }), Is.SameAs(soilProfile), "a cleared cell falls back to the original support profile");
+
+                fieldType.GetMethod("ResetToInitial").Invoke(field, null);
+                field.gameObject.SetActive(false);
+                Assert.That(resolve.Invoke(settings, new object[] { support, immersedPoint, noWater }), Is.SameAs(soilProfile), "a disabled loose-soil field does not override the support surface");
+            }
+            finally
+            {
+                if (waterObject != null) UnityEngine.Object.DestroyImmediate(waterObject);
+                if (field != null && field.gameObject != null) field.gameObject.SetActive(false);
+                if (stage.IsValid() && stage.isLoaded) EditorSceneManager.ClosePreviewScene(stage);
+            }
+        }
+
+        [Test]
         public void GeneratedSettings_HaveMonotonicMudGainAndImportedMarkers()
         {
             Type settingsType = FindRuntimeType("FootstepAudioSettings");
@@ -215,6 +319,68 @@ namespace RageQuitting.Tests.Editor
         }
 
         [Test]
+        public void SharedCarryFootstepGate_UsesMeasuredPlanarMotionAndPostMoveSupport()
+        {
+            Type controllerType = FindRuntimeType("StarterAssets.FirstPersonController");
+            GameObject player = new GameObject("Shared-carry footstep gate test player");
+            GameObject floor = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Delegate handler = null;
+            stepCount = 0;
+            try
+            {
+                floor.transform.position = new Vector3(0f, -0.5f, 0f);
+                floor.transform.localScale = new Vector3(10f, 1f, 10f);
+                Component controller = player.AddComponent(controllerType);
+                controllerType.GetField("Grounded").SetValue(controller, false);
+                controllerType.GetField("GroundLayers").SetValue(controller, (LayerMask)(~0));
+                EventInfo onFootstep = controllerType.GetEvent("OnFootstep");
+                handler = Delegate.CreateDelegate(onFootstep.EventHandlerType, this,
+                    GetType().GetMethod(nameof(CountFootstep), BindingFlags.Instance | BindingFlags.NonPublic));
+                onFootstep.AddEventHandler(controller, handler);
+                Physics.SyncTransforms();
+                MethodInfo update = controllerType.GetMethod("UpdateFootstepsFromMove", BindingFlags.Instance | BindingFlags.NonPublic);
+
+                update.Invoke(controller, new object[] { Vector3.zero, new Vector3(0.8f, 0f, 0f), CollisionFlags.Below, false, 1f, true, true });
+                Assert.That(stepCount, Is.EqualTo(1), "a supported post-Move delta counts without relying on Grounded or horizontal velocity");
+                Assert.That(lastStepWasSprinting, Is.False, "shared carry uses walk stride markers");
+
+                FieldInfo accumulator = controllerType.GetField("_footstepDistanceAccumulator", BindingFlags.Instance | BindingFlags.NonPublic);
+                accumulator.SetValue(controller, 0.6f);
+                update.Invoke(controller, new object[] { Vector3.zero, new Vector3(0.8f, 0f, 0f), CollisionFlags.Sides, false, 1f, true, true });
+                Assert.That(accumulator.GetValue(controller), Is.EqualTo(0f), "loss of actual post-Move support clears carry travel");
+                update.Invoke(controller, new object[] { Vector3.zero, new Vector3(0.8f, 0f, 0f), CollisionFlags.Below, false, 0.1f, true, true });
+                Assert.That(stepCount, Is.EqualTo(1), "stopped or input-free sub-threshold motion cannot dispatch");
+            }
+            finally
+            {
+                if (handler != null) controllerType.GetEvent("OnFootstep").RemoveEventHandler(player.GetComponent(controllerType), handler);
+                UnityEngine.Object.DestroyImmediate(player);
+                UnityEngine.Object.DestroyImmediate(floor);
+            }
+        }
+
+        [Test]
+        public void RemoteCarryClipSelection_PrefersMarkedWalkRunClipsOverIdle()
+        {
+            Type audioType = FindRuntimeType("PlayerFootstepAudio");
+            MethodInfo candidate = audioType.GetMethod("IsClipCandidate", BindingFlags.Static | BindingFlags.NonPublic);
+            AnimationClip idle = new AnimationClip { name = "Idle" };
+            AnimationClip walk = new AnimationClip { name = "Walk_Back" };
+            try
+            {
+                AnimationUtility.SetAnimationEvents(walk, new[] { new AnimationEvent { time = 0.1f, functionName = "OnFootstep", intParameter = 1 } });
+                Assert.That((bool)candidate.Invoke(null, new object[] { idle, false }), Is.True, "ordinary dominant selection is unaffected");
+                Assert.That((bool)candidate.Invoke(null, new object[] { idle, true }), Is.False, "idle cannot suppress a moving shared-carry footstep clip");
+                Assert.That((bool)candidate.Invoke(null, new object[] { walk, true }), Is.True, "marked backwards locomotion remains eligible");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(idle);
+                UnityEngine.Object.DestroyImmediate(walk);
+            }
+        }
+
+        [Test]
         public void OwnerFootsteps_PlayEveryOtherValidEventAndResetOnDisable()
         {
             Type audioType = FindRuntimeType("PlayerFootstepAudio");
@@ -260,7 +426,12 @@ namespace RageQuitting.Tests.Editor
             }
         }
 
-        private void CountFootstep(object sender, EventArgs e) => stepCount++;
+        private void CountFootstep(object sender, EventArgs e)
+        {
+            stepCount++;
+            FieldInfo sprinting = e.GetType().GetField("IsSprinting");
+            lastStepWasSprinting = sprinting != null && (bool)sprinting.GetValue(e);
+        }
 
         private static Type FindRuntimeType(string name)
         {

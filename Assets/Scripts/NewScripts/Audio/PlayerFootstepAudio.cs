@@ -16,6 +16,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
 
     private FirstPersonController firstPersonController;
     private PlayerTemporaryStatusController statuses;
+    private PlayerWaterExposureController waterExposureController;
     private NetworkObject networkObject;
     private PlayerHealth playerHealth;
     private DownedPlayerCarryable downedPlayerCarryable;
@@ -25,6 +26,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
     private SharedCarryPlayerVisualOverride sharedCarryOverride;
     private CarriedPlayerVisualOverride carriedOverride;
     private WheelbarrowPassengerVisualOverride wheelbarrowPassengerOverride;
+    private PlayerNetworkSetup networkSetup;
     private Animator remoteAnimator;
     private CharacterController characterController;
     private AudioClip lastSurfaceClip;
@@ -38,6 +40,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
     private bool remotePositionInitialized;
     private bool remoteHadSupportSample;
     private bool remoteWasSupported;
+    private bool remoteWasSharedCarryPresentation;
     private bool remoteLandingThisFrame;
     private int remoteLandingFrame = -1;
 
@@ -50,6 +53,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
     {
         TryGetComponent(out firstPersonController);
         TryGetComponent(out statuses);
+        TryGetComponent(out waterExposureController);
         TryGetComponent(out networkObject);
         TryGetComponent(out playerHealth);
         TryGetComponent(out downedPlayerCarryable);
@@ -59,6 +63,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
         TryGetComponent(out sharedCarryOverride);
         TryGetComponent(out carriedOverride);
         TryGetComponent(out wheelbarrowPassengerOverride);
+        TryGetComponent(out networkSetup);
         TryGetComponent(out characterController);
         remoteAnimator = GetComponentInChildren<Animator>(true);
         TryGetComponent(out characterController);
@@ -105,7 +110,18 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
         if (remoteAnimator != null && remoteAnimator.cullingMode != AnimatorCullingMode.AlwaysAnimate)
             remoteAnimator.cullingMode = AnimatorCullingMode.AlwaysAnimate;
 
-        Vector3 position = transform.position;
+        bool sharedCarryPresentation = IsSharedCarryPresentationActive();
+        Vector3 position = GetRemoteTrackingPosition(sharedCarryPresentation);
+        if (sharedCarryPresentation != remoteWasSharedCarryPresentation)
+        {
+            remoteTravelSinceStep = 0f;
+            remoteHadSupportSample = false;
+            remoteWasSupported = false;
+            remoteAirborneTime = 0f;
+            previousRemotePosition = position;
+            remotePositionInitialized = true;
+            remoteWasSharedCarryPresentation = sharedCarryPresentation;
+        }
         if (remotePositionInitialized)
         {
             Vector3 delta = position - previousRemotePosition;
@@ -126,7 +142,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
         remotePositionInitialized = true;
         if (statuses == null || statuses.MudAmount <= 0f || statuses.MudAmount >= settings.MudHighPacingThreshold) lowMudStepCount = 0;
 
-        Vector3 supportOrigin = GetBodyBottomOrigin();
+        Vector3 supportOrigin = GetBodyBottomOrigin(position, sharedCarryPresentation);
         bool supported = TryGetGround(supportOrigin, 0.35f, out _, out Vector3 supportPoint);
         if (!supported)
         {
@@ -182,7 +198,10 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
             || !IsRemotePresentation || !CanPlayOnThisPeer() || !IsListenerNearby() || IsPresentationExcluded()
             || remoteTravelSinceStep < MinimumRemoteTravelPerStep) return;
         if (Time.unscaledTime - lastRemoteStepTime < settings.RemoteMinimumStepInterval) return;
-        if (!TryGetDominantLocomotionClip(animator, out AnimationClip dominantClip)) return;
+        bool sharedCarryPresentation = IsSharedCarryPresentationActive();
+        if (sharedCarryPresentation != remoteWasSharedCarryPresentation) return;
+        Vector3 trackingPosition = GetRemoteTrackingPosition(sharedCarryPresentation);
+        if (!TryGetDominantLocomotionClip(animator, sharedCarryPresentation, out AnimationClip dominantClip)) return;
         if (animationEvent != null && animationEvent.animatorClipInfo.clip != null
             && animationEvent.animatorClipInfo.clip != dominantClip) return;
 
@@ -191,7 +210,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
         Transform foot = animator.isHuman
             ? animator.GetBoneTransform(marker == 1 ? HumanBodyBones.LeftFoot : HumanBodyBones.RightFoot)
             : null;
-        Vector3 origin = foot != null ? foot.position + Vector3.up * 0.08f : transform.position + Vector3.up * 0.15f;
+        Vector3 origin = foot != null ? foot.position + Vector3.up * 0.08f : trackingPosition + Vector3.up * 0.15f;
         if (!TryGetGround(origin, Mathf.Max(0.12f, remoteProbeDistance), out RaycastHit hit, out Vector3 point)) return;
 
         lastRemoteStepTime = Time.unscaledTime;
@@ -216,7 +235,10 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
     {
         if (settings == null || source == null) return;
         if (source == remoteAudioSource) source.transform.position = point;
-        FootstepSurfaceProfile profile = settings.Resolve(groundCollider, point);
+        WaterExposureState waterState = waterExposureController != null
+            ? waterExposureController.CurrentState
+            : WaterExposureState.None;
+        FootstepSurfaceProfile profile = settings.ResolveStep(groundCollider, point, waterState);
         AudioClip surfaceClip = profile != null ? profile.ChooseClip(lastSurfaceClip, Random.Range(0, 100000)) : null;
         if (surfaceClip != null)
         {
@@ -262,7 +284,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
         return true;
     }
 
-    private static bool TryGetDominantLocomotionClip(Animator animator, out AnimationClip clip)
+    private static bool TryGetDominantLocomotionClip(Animator animator, bool preferMarkedLocomotion, out AnimationClip clip)
     {
         clip = null;
         AnimatorClipInfo[] current = animator.GetCurrentAnimatorClipInfo(0);
@@ -270,17 +292,28 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
         float bestWeight = -1f;
         // Current-state clips are examined first, so exact transition ties prefer current.
         for (int i = 0; i < current.Length; i++)
-            if (current[i].clip != null && current[i].weight > bestWeight) { bestWeight = current[i].weight; dominant = current[i].clip; }
+            if (IsClipCandidate(current[i].clip, preferMarkedLocomotion) && current[i].weight > bestWeight) { bestWeight = current[i].weight; dominant = current[i].clip; }
         if (animator.IsInTransition(0))
         {
             AnimatorClipInfo[] next = animator.GetNextAnimatorClipInfo(0);
             for (int i = 0; i < next.Length; i++)
-                if (next[i].clip != null && next[i].weight > bestWeight) { bestWeight = next[i].weight; dominant = next[i].clip; }
+                if (IsClipCandidate(next[i].clip, preferMarkedLocomotion) && next[i].weight > bestWeight) { bestWeight = next[i].weight; dominant = next[i].clip; }
         }
         if (dominant == null || dominant.name.Contains("Land")
-            || !(dominant.name.Contains("Walk_N") || dominant.name.Contains("Run_N") || dominant.name.Contains("Run_S"))) return false;
+            || !preferMarkedLocomotion && !(dominant.name.Contains("Walk_N") || dominant.name.Contains("Run_N") || dominant.name.Contains("Run_S"))) return false;
         clip = dominant;
         return true;
+    }
+
+    private static bool IsClipCandidate(AnimationClip clip, bool preferMarkedLocomotion)
+    {
+        if (clip == null) return false;
+        if (!preferMarkedLocomotion) return true;
+        if (clip.name.Contains("Land") || !(clip.name.Contains("Walk") || clip.name.Contains("Run"))) return false;
+        AnimationEvent[] events = clip.events;
+        for (int i = 0; i < events.Length; i++)
+            if (events[i].functionName == "OnFootstep") return true;
+        return false;
     }
 
     private bool IsPresentationExcluded()
@@ -291,18 +324,34 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
             || (downedPlayerCarryable != null && downedPlayerCarryable.IsCarried)
             || (ropeConstraintController != null && ropeConstraintController.IsSuspended)
             || (actionController != null && actionController.IsActionInProgress)
-            || (interaction != null && (interaction.IsSharedCarryMovementActive || interaction.IsFlexibleSaplingInteractionActive))
+            || (interaction != null && interaction.IsFlexibleSaplingInteractionActive)
             || (statuses != null && (statuses.BlocksMovement || statuses.IsTumbleweedCaptured))
-            || (sharedCarryOverride != null && sharedCarryOverride.IsOverriding)
             || (carriedOverride != null && carriedOverride.TryGetPresentedPlayerPose(out position, out rotation))
             || (wheelbarrowPassengerOverride != null && wheelbarrowPassengerOverride.IsOverriding);
     }
 
-    private Vector3 GetBodyBottomOrigin()
+    private bool IsSharedCarryPresentationActive()
     {
-        return characterController == null
+        if (sharedCarryOverride == null) TryGetComponent(out sharedCarryOverride);
+        return sharedCarryOverride != null && sharedCarryOverride.IsOverriding;
+    }
+
+    private Vector3 GetRemoteTrackingPosition(bool sharedCarryPresentation)
+    {
+        if (!sharedCarryPresentation) return transform.position;
+        if (networkSetup == null) TryGetComponent(out networkSetup);
+        return networkSetup != null && networkSetup.PlayerBodyVisual != null
+            ? networkSetup.PlayerBodyVisual.transform.position
+            : transform.position;
+    }
+
+    private Vector3 GetBodyBottomOrigin(Vector3 trackingPosition, bool sharedCarryPresentation)
+    {
+        Vector3 origin = characterController == null
             ? transform.position + Vector3.up * 0.12f
             : transform.TransformPoint(characterController.center + Vector3.down * (characterController.height * 0.5f) + Vector3.up * 0.12f);
+        if (sharedCarryPresentation) origin += trackingPosition - transform.position;
+        return origin;
     }
 
     private bool IsListenerNearby()
@@ -321,6 +370,7 @@ public sealed class PlayerFootstepAudio : MonoBehaviour
         remoteTravelSinceStep = 0f;
         previousRemotePosition = transform.position;
         remotePositionInitialized = true;
+        remoteWasSharedCarryPresentation = false;
     }
 
     private void ResetRemoteTracking() => ResetRemoteSupportTracking();

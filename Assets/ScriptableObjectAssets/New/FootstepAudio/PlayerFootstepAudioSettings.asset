@@ -13,6 +13,8 @@ MonoBehaviour:
   m_Name: PlayerFootstepAudioSettings
   m_EditorClassIdentifier: Assembly-CSharp::FootstepAudioSettings
   soil: {fileID: 11400000, guid: faf9a2f31a0444041ab6b6d176d6ccf5, type: 2}
+  water: {fileID: 11400000, guid: f8fa7b4fc6ba9b7439e74c233e5048eb, type: 2}
+  looseSoil: {fileID: 11400000, guid: 8486a4aff97e1f74890602edfe10b538, type: 2}
   terrainProfiles:
   - layer: {fileID: 8574412962073106934, guid: 2cc512997d28bbf47846d984925732ca, type: 2}
     profile: {fileID: 11400000, guid: bfd4f665b8c90144f9513f83c78b8770, type: 2}

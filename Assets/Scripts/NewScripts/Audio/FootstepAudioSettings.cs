@@ -13,6 +13,8 @@ public sealed class FootstepAudioSettings : ScriptableObject
     }
 
     [SerializeField] private FootstepSurfaceProfile soil;
+    [SerializeField] private FootstepSurfaceProfile water;
+    [SerializeField] private FootstepSurfaceProfile looseSoil;
     [SerializeField] private List<TerrainProfileBinding> terrainProfiles = new List<TerrainProfileBinding>();
     [SerializeField] private List<AudioClip> mudClips = new List<AudioClip>();
     [SerializeField, Range(0.01f, 0.99f)] private float mudHighPacingThreshold = 0.5f;
@@ -26,6 +28,8 @@ public sealed class FootstepAudioSettings : ScriptableObject
     [SerializeField, Min(0.1f)] private float remoteMinimumStepInterval = 0.1f;
 
     public FootstepSurfaceProfile Soil => soil;
+    public FootstepSurfaceProfile Water => water;
+    public FootstepSurfaceProfile LooseSoil => looseSoil;
     public AudioClip LandingClip => landingClip;
     public float LandingGain => landingGain;
     public float RemoteMinimumDistance => remoteMinimumDistance;
@@ -34,10 +38,26 @@ public sealed class FootstepAudioSettings : ScriptableObject
     public float MudHighPacingThreshold => Mathf.Clamp(mudHighPacingThreshold, 0.01f, 0.99f);
     public int StepsPerLowMudSound => Mathf.Max(1, stepsPerLowMudSound);
 
-    public FootstepSurfaceProfile Resolve(Collider collider, Vector3 hitPoint)
+    public FootstepSurfaceProfile Resolve(Collider collider, Vector3 hitPoint) =>
+        ResolveStep(collider, hitPoint, WaterExposureState.None);
+
+    public FootstepSurfaceProfile ResolveStep(Collider collider, Vector3 hitPoint, WaterExposureState waterState)
     {
+        if (collider != null && waterState == WaterExposureState.Wading && water != null
+            && WaterBody.TryGetContaining(hitPoint + Vector3.up * 0.02f, out WaterBody waterBody)
+            && hitPoint.y < waterBody.SurfaceHeight - 0.01f)
+            return water;
+
         if (collider != null)
         {
+            if (looseSoil != null
+                && FoundationLooseSoilField.TryGetSiteForSupportCollider(collider, out BridgeConstructionSite site)
+                && site != null && site.ExcavationVolume != null
+                && site.ExcavationVolume.LooseSoilField != null
+                && site.ExcavationVolume.LooseSoilField.TryGetImmersion(hitPoint + Vector3.up * 0.005f, out float immersion)
+                && immersion > 0f)
+                return looseSoil;
+
             FootstepSurfaceOverride explicitOverride = collider.GetComponentInParent<FootstepSurfaceOverride>();
             if (explicitOverride != null && explicitOverride.Profile != null) return explicitOverride.Profile;
 

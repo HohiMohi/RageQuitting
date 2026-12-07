@@ -211,7 +211,7 @@ public sealed class FoundationLooseSoilField : MonoBehaviour
 
     private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
-    private bool TryGetImmersion(Vector3 worldFootPosition, out float immersion)
+    internal bool TryGetImmersion(Vector3 worldFootPosition, out float immersion)
     {
         immersion = 0f;
         if (!IsSurfaceActive || heightField == null) return false;
