@@ -74,11 +74,21 @@ public class PlayerNetworkSetup : NetworkBehaviour
             SetupRemotePlayer();
         }
 
+        if (TryGetComponent(out PlayerNicknameLabel nicknameLabel))
+        {
+            nicknameLabel.OnPlayerNetworkSpawn(this, IsClient, IsOwner);
+        }
+
         setupCompleted = true;
     }
 
     public override void OnNetworkDespawn()
     {
+        if (TryGetComponent(out PlayerNicknameLabel nicknameLabel))
+        {
+            nicknameLabel.OnPlayerNetworkDespawn();
+        }
+
         SetTumbleweedCameraSuppressed(false);
         StopDelayedCameraBinding();
         if (IsOwner)

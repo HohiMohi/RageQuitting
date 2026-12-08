@@ -943,6 +943,7 @@ GameObject:
   - component: {fileID: 5593273809428251384}
   - component: {fileID: 1241689589686839236}
   - component: {fileID: 4030815329083917838}
+  - component: {fileID: 3183613698300328521}
   m_Layer: 8
   m_Name: PlayerNew
   m_TagString: Player
@@ -1969,6 +1970,22 @@ MonoBehaviour:
   ownerAudioSource: {fileID: 3946079249509632625}
   remoteAudioSource: {fileID: 8402660211853848628}
   remoteProbeDistance: 0.35
+--- !u!114 &3183613698300328521
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1958055688446606850}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d2e8a4ce317046c0aef581c7e92fe40b, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerNicknameLabel
+  fontAsset: {fileID: 11400000, guid: 8f586378b4e144a9851e7b34d9b748ee, type: 2}
+  outlineMaterial: {fileID: 2100000, guid: 79459efec17a4d00a321bdcc27bbc385, type: 2}
+  worldHeightOffset: 0.6
+  hideDistance: 25
 --- !u!1 &2125495619788192507
 GameObject:
   m_ObjectHideFlags: 0

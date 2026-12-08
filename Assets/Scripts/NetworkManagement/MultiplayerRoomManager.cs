@@ -39,6 +39,7 @@ public class MultiplayerRoomManager : NetworkBehaviour
 
     private string currentRoomCode;
     private bool sceneLoadInProgress;
+    private PlayerNicknameRoster nicknameRoster;
     private const int MAX_PLAYERS = 4;
     private const int MIN_JOIN_CODE_LENGTH = 6;
     private const int MAX_JOIN_CODE_LENGTH = 12;
@@ -113,9 +114,30 @@ public class MultiplayerRoomManager : NetworkBehaviour
         UpdatePlayerSlots();
     }
 
+    public void RefreshNicknameSlots()
+    {
+        BindNicknameRoster();
+        UpdatePlayerSlots();
+    }
+
+    private void BindNicknameRoster()
+    {
+        PlayerNicknameRoster found = PlayerNicknamePreferences.FindRoster(NetworkManager.Singleton);
+        if (nicknameRoster != found)
+        {
+            if (nicknameRoster != null) nicknameRoster.ProfilesChanged -= OnNicknameProfilesChanged;
+            nicknameRoster = found;
+            if (nicknameRoster != null) nicknameRoster.ProfilesChanged += OnNicknameProfilesChanged;
+        }
+    }
+
+    private void OnNicknameProfilesChanged() => UpdatePlayerSlots();
+
     public override void OnNetworkDespawn()
     {
         connectedPlayerIds.OnListChanged -= OnConnectedPlayerIdsChanged;
+        if (nicknameRoster != null) nicknameRoster.ProfilesChanged -= OnNicknameProfilesChanged;
+        nicknameRoster = null;
         base.OnNetworkDespawn();
     }
 
@@ -365,6 +387,7 @@ public class MultiplayerRoomManager : NetworkBehaviour
     private void UpdatePlayerSlots()
     {
         if (NetworkManager.Singleton == null) return;
+        BindNicknameRoster();
 
         // Clear all slots
         for (int i = 0; i < playerSlotTexts.Length; i++)
@@ -381,23 +404,17 @@ public class MultiplayerRoomManager : NetworkBehaviour
             bool isLocal = clientId == NetworkManager.Singleton.LocalClientId;
             bool isHost = clientId == NetworkManager.ServerClientId;
 
-            string label = "";
-            if (isHost)
-            {
-                label = "Host [ID: " + clientId + "]";
-            }
-            else
-            {
-                label = "Player " + (i + 1) + " [ID: " + clientId + "]";
-            }
-
-            if (isLocal)
-            {
-                label += " (You)";
-            }
-
-            playerSlotTexts[i].text = label;
-            playerSlotTexts[i].color = isLocal ? Color.green : Color.white;
+            string displayName = nicknameRoster != null
+                ? nicknameRoster.GetDisplayName(clientId)
+                : isHost ? "Host" : $"Player {clientId}";
+            Color nameColor = nicknameRoster != null && nicknameRoster.TryGetProfile(clientId, out PlayerNicknameProfile profile)
+                ? profile.Color : Color.white;
+            string indicators = (isHost && displayName != "Host" ? " (Host)" : string.Empty)
+                + (isLocal ? " <color=#55DD77>(You)</color>" : string.Empty);
+            string coloredName = $"<color=#{ColorUtility.ToHtmlStringRGB(nameColor)}>{displayName}</color>";
+            playerSlotTexts[i].richText = true;
+            playerSlotTexts[i].text = coloredName + indicators;
+            playerSlotTexts[i].color = Color.white;
         }
 
         bool hostCanStart = NetworkManager.Singleton.IsHost;

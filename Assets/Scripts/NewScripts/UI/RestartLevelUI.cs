@@ -2,6 +2,7 @@ using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.Events;
 
 public class RestartLevelUI : MonoBehaviour
 {
@@ -17,9 +18,11 @@ public class RestartLevelUI : MonoBehaviour
 
     private bool isVisible;
     private Toggle tutorialHudToggle;
+    private Toggle nicknameVisibilityToggle;
     private BridgeStageInfoManager tutorialPreference;
 
     public Toggle TutorialHudToggle => tutorialHudToggle;
+    public Toggle NicknameVisibilityToggle => nicknameVisibilityToggle;
 
     private void Awake()
     {
@@ -38,6 +41,7 @@ public class RestartLevelUI : MonoBehaviour
     {
         BindTutorialPreference(null);
         if (tutorialHudToggle != null) tutorialHudToggle.gameObject.SetActive(false);
+        if (nicknameVisibilityToggle != null) nicknameVisibilityToggle.gameObject.SetActive(false);
         if (playerInput != null)
         {
             playerInput.OnToggleRestartMenu -= PlayerInput_OnToggleRestartMenu;
@@ -117,6 +121,8 @@ public class RestartLevelUI : MonoBehaviour
     {
         EnsureReferences();
         BindTutorialPreference(BridgeStageInfoManager.GetCurrentGuidance());
+        if (nicknameVisibilityToggle != null)
+            nicknameVisibilityToggle.SetIsOnWithoutNotify(PlayerNicknamePreferences.ShowPlayerNicknamesGlobally);
         bool canRestart = restartController != null && restartController.CanRequestRestart;
         GameTimerManager timerManager = GameTimerManager.Instance;
         bool canStartTimer = timerManager != null && timerManager.CanStartTimer;
@@ -163,28 +169,50 @@ public class RestartLevelUI : MonoBehaviour
             bool available = tutorialPreference != null && tutorialPreference.UsesBridgeGuidance;
             tutorialHudToggle.gameObject.SetActive(available);
             if (available) tutorialHudToggle.SetIsOnWithoutNotify(tutorialPreference.ShowTutorialHud);
-            RectTransform panel = panelRoot != null ? panelRoot.GetComponent<RectTransform>() : null;
-            if (panel != null) panel.sizeDelta = new Vector2(panel.sizeDelta.x,
-                Mathf.Max(panelSize.y, MinimumPanelHeight) + (available ? 58f : 0f));
         }
+        if (nicknameVisibilityToggle == null && panelRoot != null) CreateNicknameToggle();
+        if (nicknameVisibilityToggle != null)
+        {
+            nicknameVisibilityToggle.gameObject.SetActive(true);
+            nicknameVisibilityToggle.SetIsOnWithoutNotify(PlayerNicknamePreferences.ShowPlayerNicknamesGlobally);
+        }
+        UpdatePanelHeight();
     }
 
     private void OnTutorialPreferenceChanged() => BindTutorialPreference(tutorialPreference);
 
     private void CreateTutorialToggle()
     {
-        GameObject row = new GameObject("ShowTutorialHUD", typeof(RectTransform), typeof(LayoutElement), typeof(Toggle));
+        tutorialHudToggle = CreateCheckbox("ShowTutorialHUD", "Show tutorial HUD", OnTutorialToggleChanged);
+    }
+
+    private void OnTutorialToggleChanged(bool visible)
+    {
+        if (tutorialPreference != null) tutorialPreference.SetTutorialHudVisible(visible);
+    }
+
+    private void CreateNicknameToggle()
+    {
+        nicknameVisibilityToggle = CreateCheckbox("ShowPlayerNicknames", "Show player nicknames",
+            value => PlayerNicknamePreferences.ShowPlayerNicknamesGlobally = value);
+    }
+
+    private Toggle CreateCheckbox(string objectName, string labelText, UnityAction<bool> callback)
+    {
+        GameObject row = new GameObject(objectName, typeof(RectTransform), typeof(LayoutElement), typeof(Image), typeof(Toggle));
         row.transform.SetParent(panelRoot.transform, false);
         row.GetComponent<LayoutElement>().minHeight = 44f;
-        tutorialHudToggle = row.GetComponent<Toggle>();
-        tutorialHudToggle.onValueChanged.AddListener(OnTutorialToggleChanged);
+        Image rowImage = row.GetComponent<Image>();
+        rowImage.color = new Color(1f, 1f, 1f, 0f);
+        Toggle toggle = row.GetComponent<Toggle>();
+        toggle.targetGraphic = rowImage;
+        toggle.onValueChanged.AddListener(callback);
         GameObject box = new GameObject("Checkbox", typeof(RectTransform), typeof(Image));
         RectTransform boxRect = box.GetComponent<RectTransform>();
         boxRect.SetParent(row.transform, false);
         boxRect.anchorMin = new Vector2(0f, .5f);
         boxRect.anchorMax = new Vector2(0f, .5f);
         boxRect.pivot = new Vector2(0f, .5f);
-        boxRect.anchoredPosition = Vector2.zero;
         boxRect.sizeDelta = new Vector2(28f, 28f);
         Image background = box.GetComponent<Image>();
         background.color = new Color(.16f, .2f, .24f);
@@ -197,19 +225,24 @@ public class RestartLevelUI : MonoBehaviour
         markRect.offsetMax = new Vector2(-6f, -6f);
         Image checkmark = mark.GetComponent<Image>();
         checkmark.color = new Color(.25f, .8f, .5f);
-        tutorialHudToggle.targetGraphic = background;
-        tutorialHudToggle.graphic = checkmark;
-        TextMeshProUGUI label = CreateText("Label", row.transform, "Show tutorial HUD", 18f, FontStyles.Normal, TextAlignmentOptions.Left);
+        toggle.graphic = checkmark;
+        TextMeshProUGUI label = CreateText("Label", row.transform, labelText, 18f, FontStyles.Normal, TextAlignmentOptions.Left);
         RectTransform labelRect = label.rectTransform;
         labelRect.anchorMin = Vector2.zero;
         labelRect.anchorMax = Vector2.one;
         labelRect.offsetMin = new Vector2(40f, 0f);
         labelRect.offsetMax = Vector2.zero;
+        return toggle;
     }
 
-    private void OnTutorialToggleChanged(bool visible)
+    private void UpdatePanelHeight()
     {
-        if (tutorialPreference != null) tutorialPreference.SetTutorialHudVisible(visible);
+        RectTransform panel = panelRoot != null ? panelRoot.GetComponent<RectTransform>() : null;
+        if (panel == null) return;
+        bool showTutorial = tutorialHudToggle != null && tutorialHudToggle.gameObject.activeSelf;
+        bool showNicknames = nicknameVisibilityToggle != null && nicknameVisibilityToggle.gameObject.activeSelf;
+        panel.sizeDelta = new Vector2(panel.sizeDelta.x,
+            Mathf.Max(panelSize.y, MinimumPanelHeight) + (showTutorial ? 58f : 0f) + (showNicknames ? 58f : 0f));
     }
 
     private void EnsureReferences()

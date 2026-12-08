@@ -165,6 +165,81 @@ public sealed class LobbySceneSelectionLayoutEditModeTests
             Is.EqualTo("Assets/Experiments/BridgeDeckAreaV1/Profiles/DeckAreaUiFontBaked.asset"));
     }
 
+    [Test]
+    public void NicknameRosterIsRegisteredAndLobbyWiringTargetsPersistentNetworkRoots()
+    {
+        Transform lobbyPanel = Find(previewScene, "LobbyPanel");
+        Component lobbyUi = lobbyPanel.GetComponent(RequireType("PlayerNicknameLobbyUI, Assembly-CSharp"));
+        Assert.That(lobbyUi, Is.Not.Null, "The nickname input and modal controller must be attached to the saved lobby panel.");
+        Component roomManager = Find(previewScene, "MultiplayerRoomManager").GetComponent(
+            RequireType("MultiplayerRoomManager, Assembly-CSharp"));
+        Assert.That(new SerializedObject(lobbyUi).FindProperty("roomManager").objectReferenceValue, Is.SameAs(roomManager),
+            "The lobby UI refreshes player rows through the scene's separate MultiplayerRoomManager root.");
+
+        Component spawnManager = Find(previewScene, "NetworkManager").GetComponent(
+            RequireType("PlayerSpawnManager, Assembly-CSharp"));
+        UnityEngine.Object rosterPrefab = new SerializedObject(spawnManager)
+            .FindProperty("playerNicknameRosterPrefab").objectReferenceValue;
+        Assert.That(AssetDatabase.GetAssetPath(rosterPrefab), Is.EqualTo("Assets/Prefabs/PlayerNicknameRoster.prefab"));
+
+        Type networkPrefabListType = RequireType("Unity.Netcode.NetworkPrefabsList, Unity.Netcode.Runtime");
+        UnityEngine.Object networkPrefabList = AssetDatabase.LoadAssetAtPath("Assets/DefaultNetworkPrefabs.asset", networkPrefabListType);
+        Assert.That(networkPrefabList, Is.Not.Null);
+        SerializedProperty prefabEntries = new SerializedObject(networkPrefabList).FindProperty("List");
+        bool rosterRegistered = false;
+        for (int i = 0; i < prefabEntries.arraySize; i++)
+            rosterRegistered |= prefabEntries.GetArrayElementAtIndex(i).FindPropertyRelative("Prefab").objectReferenceValue == rosterPrefab;
+        Assert.That(rosterRegistered, Is.True,
+            "Every peer must have the roster prefab registered before the server spawns it.");
+
+        GameObject playerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/PlayerNew.prefab");
+        Component label = playerPrefab.GetComponent(RequireType("PlayerNicknameLabel, Assembly-CSharp"));
+        Assert.That(label, Is.Not.Null, "Remote spawned players need their presentation-only nickname label.");
+        var labelSerialized = new SerializedObject(label);
+        Assert.That(AssetDatabase.GetAssetPath(labelSerialized.FindProperty("fontAsset").objectReferenceValue),
+            Is.EqualTo("Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF.asset"));
+        Assert.That(AssetDatabase.GetAssetPath(labelSerialized.FindProperty("outlineMaterial").objectReferenceValue),
+            Is.EqualTo("Assets/TextMesh Pro/Resources/Fonts & Materials/LiberationSans SDF - Outline.mat"));
+    }
+
+    [Test]
+    public void NicknameEntryRowFitsBelowPlayerSlotsWithoutCoveringSceneButtons()
+    {
+        Transform panel = Find(previewScene, "LobbyPanel");
+        RectTransform panelRect = (RectTransform)panel;
+        RectTransform slots = (RectTransform)panel.Find("PlayerSlotsContainer");
+        RectTransform stack = (RectTransform)panel.Find(ActionGroupName);
+        Transform canvas = panel.parent;
+        Canvas canvasComponent = canvas.GetComponent<Canvas>();
+        var canvasRect = (RectTransform)canvasComponent.transform;
+        Component scaler = canvas.GetComponent(RequireType("UnityEngine.UI.CanvasScaler, UnityEngine.UI"));
+        Vector2 referenceResolution = ReadProperty<Vector2>(scaler, "referenceResolution");
+        ((Behaviour)scaler).enabled = false;
+        canvasComponent.renderMode = RenderMode.WorldSpace;
+        canvasRect.anchorMin = canvasRect.anchorMax = new Vector2(.5f, .5f);
+        canvasRect.pivot = new Vector2(.5f, .5f);
+        canvasRect.anchoredPosition = Vector2.zero;
+        canvasRect.localScale = Vector3.one;
+
+        Type lobbyUiType = RequireType("PlayerNicknameLobbyUI, Assembly-CSharp");
+        MethodInfo calculate = lobbyUiType.GetMethod("CalculateNicknameRowRect", BindingFlags.Public | BindingFlags.Static);
+        Assert.That(calculate, Is.Not.Null);
+
+        foreach (Vector2 aspect in new[] { new Vector2(1920f, 1080f), new Vector2(2560f, 1080f) })
+        {
+            float logicalHeight = aspect.y * (referenceResolution.x / aspect.x);
+            canvasRect.sizeDelta = new Vector2(referenceResolution.x, logicalHeight);
+            RebuildLayout(panelRect);
+            Bounds bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(panelRect, slots);
+            Rect slotsBounds = new Rect(bounds.min.x, bounds.min.y, bounds.size.x, bounds.size.y);
+            Rect row = (Rect)calculate.Invoke(null, new object[] { slotsBounds });
+            Rect buttonStack = GetRectInLocalSpace(panelRect, stack);
+            AssertRectContained(panelRect.rect, row, $"The 600×92 nickname row must fit at {aspect.x:0}×{aspect.y:0}.");
+            Assert.That(row.Overlaps(slotsBounds), Is.False, "Nickname entry must sit below the connected-player slots.");
+            Assert.That(row.Overlaps(buttonStack), Is.False, "Nickname entry must not cover the scene-selection buttons.");
+        }
+    }
+
     private static Rect GetRectInLocalSpace(RectTransform localSpace, RectTransform target)
     {
         Matrix4x4 relativeMatrix = Matrix4x4.identity;

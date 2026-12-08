@@ -2,7 +2,7 @@ using UnityEngine;
 
 public class LookAtCamera : MonoBehaviour
 {
-    private enum Mode
+    public enum FacingMode
     {
         LookAt,
         LookAtInverted,
@@ -10,24 +10,34 @@ public class LookAtCamera : MonoBehaviour
         CameraForwardInverted
     }
 
-    [SerializeField] private Mode mode;
+    [SerializeField] private FacingMode mode;
 
     private void LateUpdate()
     {
-        switch (mode)
+        Camera camera = Camera.main;
+        if (camera != null)
         {
-            case Mode.LookAt:
-                transform.LookAt(Camera.main.transform);
+            FaceCamera(transform, camera, mode);
+        }
+    }
+
+    public static void FaceCamera(Transform target, Camera camera, FacingMode facingMode)
+    {
+        if (target == null || camera == null) return;
+        switch (facingMode)
+        {
+            case FacingMode.LookAt:
+                target.LookAt(camera.transform);
                 break;
-            case Mode.LookAtInverted:
-                Vector3 directionToCamera = transform.position - Camera.main.transform.position;
-                transform.LookAt(transform.position + directionToCamera);
+            case FacingMode.LookAtInverted:
+                Vector3 directionToCamera = target.position - camera.transform.position;
+                target.LookAt(target.position + directionToCamera);
                 break;
-            case Mode.CameraForward:
-                transform.forward = Camera.main.transform.forward;
+            case FacingMode.CameraForward:
+                target.forward = camera.transform.forward;
                 break;
-            case Mode.CameraForwardInverted:
-                transform.forward = -Camera.main.transform.forward;
+            case FacingMode.CameraForwardInverted:
+                target.forward = -camera.transform.forward;
                 break;
         }
     }

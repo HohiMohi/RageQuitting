@@ -3904,6 +3904,9 @@ GameObject:
   - component: {fileID: 1548770513}
   - component: {fileID: 1548770515}
   - component: {fileID: 1548770514}
+  - component: {fileID: 1548770516}
+  - component: {fileID: 1548770518}
+  - component: {fileID: 1548770517}
   m_Layer: 0
   m_Name: LobbyPanel
   m_TagString: Untagged
@@ -3973,6 +3976,43 @@ CanvasRenderer:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1548770512}
   m_CullTransparentMesh: 1
+--- !u!114 &1548770516
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1548770512}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 27ecfc8f2d3547719e6d826171d4f63f, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerNicknameLobbyUI
+  roomManager: {fileID: 2134115989}
+--- !u!114 &1548770517
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1548770512}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 5faf806bcc50482e8ce83f63527141c8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::PlayerNicknamePreferences
+--- !u!225 &1548770518
+CanvasGroup:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1548770512}
+  m_Enabled: 1
+  m_Alpha: 1
+  m_Interactable: 1
+  m_BlocksRaycasts: 1
+  m_IgnoreParentGroups: 0
 --- !u!1 &1614257614
 GameObject:
   m_ObjectHideFlags: 0
@@ -4755,6 +4795,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerSpawnManager
   playerPrefab: {fileID: 1958055688446606850, guid: fa6506c595b3e9443b7366f61e71c8ea, type: 3}
+  playerNicknameRosterPrefab: {fileID: 7301106305414039768, guid: 8bfcf8a208b9fb745840629d3aefeda0, type: 3}
 --- !u!1 &1858614209
 GameObject:
   m_ObjectHideFlags: 0

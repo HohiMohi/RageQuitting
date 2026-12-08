@@ -7,6 +7,8 @@ using UnityEngine.SceneManagement;
 public class PlayerSpawnManager : MonoBehaviour
 {
     [SerializeField] private GameObject playerPrefab;
+    [SerializeField] private GameObject playerNicknameRosterPrefab;
+    private NetworkManager subscribedNetworkManager;
 
     private void OnEnable()
     {
@@ -26,6 +28,7 @@ public class PlayerSpawnManager : MonoBehaviour
             return;
         }
 
+        subscribedNetworkManager = networkManager;
         networkManager.OnServerStarted += OnNetworkStarted;
         networkManager.OnClientStarted += OnNetworkStarted;
         networkManager.OnClientConnectedCallback += OnClientConnected;
@@ -33,12 +36,13 @@ public class PlayerSpawnManager : MonoBehaviour
         if (networkManager.IsListening)
         {
             SubscribeToSceneEvents();
+            EnsureNicknameRoster();
         }
     }
 
     private void Unsubscribe()
     {
-        var networkManager = NetworkManager.Singleton;
+        var networkManager = subscribedNetworkManager;
         if (networkManager == null)
         {
             return;
@@ -48,16 +52,18 @@ public class PlayerSpawnManager : MonoBehaviour
         networkManager.OnClientStarted -= OnNetworkStarted;
         networkManager.OnClientConnectedCallback -= OnClientConnected;
         UnsubscribeFromSceneEvents();
+        subscribedNetworkManager = null;
     }
 
     private void OnNetworkStarted()
     {
         SubscribeToSceneEvents();
+        EnsureNicknameRoster();
     }
 
     private void SubscribeToSceneEvents()
     {
-        var sceneManager = NetworkManager.Singleton?.SceneManager;
+        var sceneManager = subscribedNetworkManager?.SceneManager;
         if (sceneManager == null)
         {
             return;
@@ -69,7 +75,7 @@ public class PlayerSpawnManager : MonoBehaviour
 
     private void UnsubscribeFromSceneEvents()
     {
-        var sceneManager = NetworkManager.Singleton?.SceneManager;
+        var sceneManager = subscribedNetworkManager?.SceneManager;
         if (sceneManager == null)
         {
             return;
@@ -78,9 +84,35 @@ public class PlayerSpawnManager : MonoBehaviour
         sceneManager.OnLoadEventCompleted -= OnSceneLoaded;
     }
 
+    private void EnsureNicknameRoster()
+    {
+        NetworkManager networkManager = subscribedNetworkManager;
+        if (networkManager == null || !networkManager.IsServer || playerNicknameRosterPrefab == null)
+        {
+            return;
+        }
+
+        foreach (NetworkObject spawned in networkManager.SpawnManager.SpawnedObjectsList)
+        {
+            if (spawned != null && spawned.TryGetComponent(out PlayerNicknameRoster _))
+            {
+                return;
+            }
+        }
+
+        NetworkObject rosterPrefabNetworkObject = playerNicknameRosterPrefab.GetComponent<NetworkObject>();
+        if (rosterPrefabNetworkObject == null)
+        {
+            Debug.LogError("PlayerSpawnManager: Nickname roster prefab is missing a NetworkObject.");
+            return;
+        }
+
+        networkManager.SpawnManager.InstantiateAndSpawn(rosterPrefabNetworkObject, destroyWithScene: false);
+    }
+
     private void OnSceneLoaded(string sceneName, LoadSceneMode loadSceneMode, List<ulong> clientsCompleted, List<ulong> clientsTimedOut)
     {
-        if (!GameplaySceneRegistry.IsGameplayScene(sceneName) || !NetworkManager.Singleton.IsServer)
+        if (!GameplaySceneRegistry.IsGameplayScene(sceneName) || subscribedNetworkManager == null || !subscribedNetworkManager.IsServer)
         {
             return;
         }
@@ -90,7 +122,8 @@ public class PlayerSpawnManager : MonoBehaviour
 
     private void OnClientConnected(ulong clientId)
     {
-        if (!NetworkManager.Singleton.IsServer)
+        NetworkManager networkManager = subscribedNetworkManager;
+        if (networkManager == null || !networkManager.IsServer)
         {
             return;
         }
@@ -100,7 +133,7 @@ public class PlayerSpawnManager : MonoBehaviour
             return;
         }
 
-        if (!NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out var client) || client.PlayerObject != null)
+        if (!networkManager.ConnectedClients.TryGetValue(clientId, out var client) || client.PlayerObject != null)
         {
             return;
         }
@@ -112,12 +145,14 @@ public class PlayerSpawnManager : MonoBehaviour
             return;
         }
 
-        int occupiedSlots = NetworkManager.Singleton.ConnectedClientsList.Count - 1;
+        int occupiedSlots = networkManager.ConnectedClientsList.Count - 1;
         SpawnPlayerForClient(clientId, spawnPoints[occupiedSlots % spawnPoints.Length]);
     }
 
     private void SpawnAllConnectedPlayers()
     {
+        NetworkManager networkManager = subscribedNetworkManager;
+        if (networkManager == null || !networkManager.IsServer) return;
         PlayerNetworkSetup.DisableScenePlacedPlayers();
 
         var spawnPoints = FindSpawnPoints();
@@ -128,7 +163,7 @@ public class PlayerSpawnManager : MonoBehaviour
         }
 
         int spawnIndex = 0;
-        foreach (var client in NetworkManager.Singleton.ConnectedClientsList)
+        foreach (var client in networkManager.ConnectedClientsList)
         {
             if (client.PlayerObject != null)
             {

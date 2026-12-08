@@ -87,6 +87,7 @@ public class PlayerLevelRestartController : NetworkBehaviour
             .Where(networkObject => networkObject != null
                 && networkObject.IsSpawned
                 && networkObject.IsSceneObject != true
+                && !networkObject.TryGetComponent(out PlayerNicknameRoster _)
                 && networkObject.gameObject.scene.name == sceneName)
             .ToList();
 
