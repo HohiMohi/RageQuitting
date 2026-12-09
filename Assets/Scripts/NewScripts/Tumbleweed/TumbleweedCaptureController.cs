@@ -75,8 +75,9 @@ public sealed class TumbleweedCaptureController : NetworkBehaviour
             { release ??= new(); release.Add(pair.Key); continue; }
             double deadline = c.status != null ? c.status.TumbleweedReleaseAt : c.releaseAt;
             if (Now >= deadline) { release ??= new(); release.Add(pair.Key); continue; }
-            Vector3 position = transform.position + transform.rotation * c.offset;
-            Quaternion rotation = transform.rotation * c.relativeRotation;
+            Quaternion captureRotation = movement.CaptureRotation;
+            Vector3 position = movement.CapturePosition + captureRotation * c.offset;
+            Quaternion rotation = captureRotation * c.relativeRotation;
             c.target.SetPositionAndRotation(position, rotation);
             Vector3 horizontalRight = Vector3.ProjectOnPlane(transform.right, Vector3.up).normalized;
             if (horizontalRight.sqrMagnitude < 0.01f) horizontalRight = Vector3.right;
@@ -166,7 +167,7 @@ public sealed class TumbleweedCaptureController : NetworkBehaviour
         Captive c = new() { target = target, lastSafePosition = target.position, lastSafeRotation = target.rotation,
             body = target.GetComponent<Rigidbody>(), status = status, health = health, tool = tool,
             offset = offset,
-            relativeRotation = Quaternion.Inverse(transform.rotation) * target.rotation,
+            relativeRotation = Quaternion.Inverse(movement.CaptureRotation) * target.rotation,
             releaseAt = Now + captureDuration, slot = slot, colliders = target.GetComponentsInChildren<Collider>(true) };
         if (status != null) c.lastSafeRotation = Quaternion.Euler(0f, target.eulerAngles.y, 0f);
         if (tool != null) c.cachedToolBounds = tool.GetWorldColliderBounds();

@@ -478,14 +478,16 @@ public sealed class PlayerTemporaryStatusController : NetworkBehaviour
         SyncCaptureCollisionState();
         if (!IsNetworkStateActive)
         {
-            FollowTumbleweed(CurrentSnapshot);
             if (HasExpiredStatus(offlineStatus)) PruneExpiredStatuses();
             return;
         }
 
-        if (IsTumbleweedCaptured) FollowTumbleweed(CurrentSnapshot);
-
         if (IsServer && HasExpiredStatus(replicatedStatus.Value)) PruneExpiredStatuses();
+    }
+
+    private void LateUpdate()
+    {
+        if (!IsNetworkStateActive || IsTumbleweedCaptured) FollowTumbleweed(CurrentSnapshot);
     }
 
     /// <summary>Starts or refreshes the short lock after an accepted placement.</summary>
@@ -650,8 +652,11 @@ public sealed class PlayerTemporaryStatusController : NetworkBehaviour
             || snapshot.TumbleweedSourceNetworkObjectId == ulong.MaxValue || NetworkManager == null
             || NetworkManager.SpawnManager == null
             || !NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(snapshot.TumbleweedSourceNetworkObjectId, out NetworkObject weed)) return;
-        transform.SetPositionAndRotation(weed.transform.position + weed.transform.rotation * snapshot.TumbleweedOffset,
-            weed.transform.rotation * snapshot.TumbleweedRelativeRotation);
+        TumbleweedMovement movement = weed.GetComponent<TumbleweedMovement>();
+        if (movement == null) return;
+        Quaternion captureRotation = movement.CaptureRotation;
+        transform.SetPositionAndRotation(weed.transform.position + captureRotation * snapshot.TumbleweedOffset,
+            captureRotation * snapshot.TumbleweedRelativeRotation);
     }
 
     /// <summary>Applies the injury once, and releases the player's inventory at its onset.</summary>

@@ -16,11 +16,13 @@ public sealed class TumbleweedMovement : NetworkBehaviour
 
     [Header("Rolling and hopping")]
     [SerializeField, Min(0f)] private float rollingTorque = 1.8f;
-    [SerializeField, Min(0f)] private float hopImpulse = 1.4f;
-    [SerializeField, Min(0.1f), Tooltip("Minimum grounded rolling time before the next hop can launch (seconds).")]
-    private float hopIntervalMinimum = 0.22f;
-    [SerializeField, Min(0.1f), Tooltip("Maximum grounded rolling time before the next hop can launch (seconds).")]
-    private float hopIntervalMaximum = 0.55f;
+    [SerializeField, Min(0f)] private float hopImpulse = 0.56f;
+    [SerializeField, Range(0f, 0.5f), Tooltip("Random impulse variation as a fraction of Hop Impulse. 0.10 means ±10%; 0 means identical hops.")]
+    private float hopImpulseVariation = 0.1f;
+    [SerializeField, Range(0.05f, 1f), Tooltip("Fraction of built-in gravity applied while airborne.")]
+    private float airGravityScale = 0.14f;
+    [SerializeField, Min(0f), Tooltip("Visual rolling speed at maximum planar speed (degrees per second).")]
+    private float maximumVisualRollSpeed = 75f;
 
     [Header("Water surface")]
     [SerializeField, Min(0f)] private float waterFloatHeight = 0.26f;
@@ -33,6 +35,11 @@ public sealed class TumbleweedMovement : NetworkBehaviour
     [SerializeField] private Rigidbody body;
     [SerializeField] private SphereCollider movementCollider;
     [SerializeField] private TumbleweedCaptureSurface captureSurface;
+    [SerializeField] private Transform visualRoot;
+
+    private readonly NetworkVariable<Quaternion> replicatedVisualRotation = new(
+        Quaternion.identity, NetworkVariableReadPermission.Everyone, NetworkVariableWritePermission.Server);
+    private Quaternion visualWorldRotation = Quaternion.identity;
 
     private readonly Collider[] nearbyColliders = new Collider[64];
     private readonly List<Collider> ignoredColliders = new List<Collider>(16);
@@ -42,9 +49,9 @@ public sealed class TumbleweedMovement : NetworkBehaviour
     private Vector3 strongestBlockingNormal;
     private float strongestBlockingDot = -0.05f;
     private bool hasBlockingContact;
-    private float groundedRollTime;
-    private float nextHopDelay;
+    private bool hopContactLatched;
     private bool hasFreshGroundContact;
+    private bool hasFreshSolidSupportContact;
     private bool offlinePhysicsInitialized;
 
     public SphereCollider CaptureCollider => captureSurface != null ? captureSurface.Collider : null;
@@ -52,6 +59,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
     public float CaptureRadius => captureSurface != null ? captureSurface.WorldRadius : movementRadius;
     public bool HasServerAuthority => !IsSpawned || IsServer;
     public bool CanBeCaptured => isActiveAndEnabled && HasServerAuthority;
+    internal Quaternion CaptureRotation => visualWorldRotation;
 
     private void Awake()
     {
@@ -59,6 +67,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         if (movementCollider == null) movementCollider = GetComponent<SphereCollider>();
         recoveryPosition = transform.position;
         recoveryRotation = transform.rotation;
+        visualWorldRotation = visualRoot != null ? visualRoot.rotation : transform.rotation;
         ResolveWorldBoundsFromScene();
         Vector3 planarForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
         heading = planarForward.sqrMagnitude < 0.001f ? Vector3.forward : planarForward.normalized;
@@ -72,6 +81,11 @@ public sealed class TumbleweedMovement : NetworkBehaviour
             recoveryPosition = body.position;
             recoveryRotation = body.rotation;
             RefreshIgnoredCollisions();
+            replicatedVisualRotation.Value = visualWorldRotation;
+        }
+        else
+        {
+            visualWorldRotation = replicatedVisualRotation.Value;
         }
     }
 
@@ -97,7 +111,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         RefreshIgnoredCollisions();
         if (!HasServerAuthority || body.isKinematic)
         {
-            ResetHopWait();
+            ResetHopContacts();
             return;
         }
 
@@ -117,49 +131,89 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         RaycastHit groundSupportHit = default;
         bool hasGroundSupport = !onWater && HasGroundSupport(body.position, out groundSupportHit);
         bool hasRollingContact = !onWater && hasFreshGroundContact;
+        bool hasSolidSupportContact = !onWater && hasFreshSolidSupportContact;
         hasFreshGroundContact = false;
+        hasFreshSolidSupportContact = false;
         if (onWater || hasGroundSupport)
         {
             recoveryPosition = body.position;
             recoveryRotation = body.rotation;
         }
 
+        ConstrainPlanarVelocityToHeading();
+        Vector3 planarVelocity = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up);
+        bool launchThisTick = false;
+        if (onWater && water != null)
+        {
+            ResetHopContacts();
+        }
+        else if (!hasRollingContact)
+        {
+            hopContactLatched = false;
+        }
+        else if (planarVelocity.sqrMagnitude > 0.04f && hopImpulse > 0f && !hopContactLatched)
+        {
+            launchThisTick = true;
+            hopContactLatched = true;
+        }
+
+        float gravityScale = Mathf.Clamp(airGravityScale, 0.05f, 1f);
+        bool useAirGravityThisTick = !onWater && (launchThisTick || !hasSolidSupportContact);
+        Vector3 effectiveGravity = Physics.gravity;
+        if (useAirGravityThisTick) effectiveGravity.y *= gravityScale;
+
         Vector3 movementAcceleration = heading * acceleration;
         if (hasGroundSupport)
         {
-            movementAcceleration = GetLandAcceleration(heading, groundSupportHit);
+            movementAcceleration = GetLandAcceleration(heading, groundSupportHit, effectiveGravity);
         }
         body.AddForce(movementAcceleration, ForceMode.Acceleration);
 
-        ConstrainPlanarVelocityToHeading();
-        Vector3 planarVelocity = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up);
-
         if (onWater && water != null)
         {
-            ResetHopWait();
             ApplyWaterFloat(water, heading);
         }
-        else if (!hasRollingContact || planarVelocity.sqrMagnitude <= 0.04f)
+        else if (launchThisTick)
         {
-            groundedRollTime = 0f;
+            float variation = Mathf.Clamp(hopImpulseVariation, 0f, 0.5f);
+            float impulse = variation > 0f
+                ? hopImpulse * Random.Range(1f - variation, 1f + variation)
+                : hopImpulse;
+            body.AddForce(Vector3.up * impulse, ForceMode.Impulse);
         }
-        else
-        {
-            groundedRollTime += Time.fixedDeltaTime;
-            if (groundedRollTime >= nextHopDelay)
-            {
-                body.AddForce(Vector3.up * hopImpulse, ForceMode.Impulse);
-                groundedRollTime = 0f;
-                DrawNextHopDelay();
-            }
-        }
+
+        if (body.useGravity && useAirGravityThisTick)
+            body.AddForce(Vector3.up * (effectiveGravity.y - Physics.gravity.y), ForceMode.Acceleration);
 
         if (planarVelocity.sqrMagnitude > 0.04f)
         {
             Vector3 rollingAxis = Vector3.Cross(Vector3.up, planarVelocity.normalized);
             body.AddTorque(rollingAxis * rollingTorque, ForceMode.Acceleration);
         }
+
+        if (planarVelocity.sqrMagnitude > 0.0001f)
+        {
+            float speedFraction = Mathf.Clamp01(planarVelocity.magnitude / maximumSpeed);
+            Vector3 axis = Vector3.Cross(Vector3.up, planarVelocity.normalized).normalized;
+            visualWorldRotation = Quaternion.AngleAxis(maximumVisualRollSpeed * speedFraction * Time.fixedDeltaTime,
+                axis) * visualWorldRotation;
+            visualWorldRotation = Quaternion.Normalize(visualWorldRotation);
+        }
+        if (IsSpawned && IsServer) replicatedVisualRotation.Value = visualWorldRotation;
     }
+
+    private void Update()
+    {
+        if (IsSpawned && !IsServer)
+            visualWorldRotation = Quaternion.Slerp(visualWorldRotation, replicatedVisualRotation.Value,
+                1f - Mathf.Exp(-Time.deltaTime / 0.06f));
+    }
+
+    private void LateUpdate()
+    {
+        if (visualRoot != null) visualRoot.rotation = visualWorldRotation;
+    }
+
 
 
     private void ApplyWaterFloat(WaterBody water, Vector3 steeringDirection)
@@ -309,7 +363,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         heading = (heading + inward * 0.1f).normalized;
     }
 
-    private Vector3 GetLandAcceleration(Vector3 desiredDirection, RaycastHit groundSupport)
+    private Vector3 GetLandAcceleration(Vector3 desiredDirection, RaycastHit groundSupport, Vector3 effectiveGravity)
     {
         Collider support = groundSupport.collider;
         Vector3 normal = groundSupport.normal;
@@ -329,7 +383,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         }
 
         slopeDirection.Normalize();
-        float opposingGravity = -Vector3.Dot(Physics.gravity, slopeDirection);
+        float opposingGravity = -Vector3.Dot(effectiveGravity, slopeDirection);
         if (opposingGravity <= 0f)
         {
             return desiredDirection * acceleration;
@@ -375,7 +429,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         }
 
         Physics.SyncTransforms();
-        ResetHopWait();
+        ResetHopContacts();
         // Keep this NetworkObject alive so future capture state and references survive recovery.
     }
 
@@ -469,17 +523,11 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         }
     }
 
-    private void DrawNextHopDelay()
+    private void ResetHopContacts()
     {
-        float minimum = Mathf.Max(0.1f, Mathf.Min(hopIntervalMinimum, hopIntervalMaximum));
-        float maximum = Mathf.Max(minimum, Mathf.Max(hopIntervalMinimum, hopIntervalMaximum));
-        nextHopDelay = Random.Range(minimum, maximum);
-    }
-
-    private void ResetHopWait()
-    {
-        groundedRollTime = 0f;
+        hopContactLatched = false;
         hasFreshGroundContact = false;
+        hasFreshSolidSupportContact = false;
     }
 
     private void OnCollisionEnter(Collision collision)
@@ -511,12 +559,21 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         for (int i = 0; i < collision.contactCount; i++)
         {
             ContactPoint contact = collision.GetContact(i);
-            if (hasEligibleStaticSupport
-                && contact.thisCollider == movementCollider
+            if (contact.thisCollider == movementCollider
                 && contact.separation <= 0.02f
                 && contact.normal.y >= 0.7f)
             {
-                hasFreshGroundContact = true;
+                Vector3 supportVelocity = collision.rigidbody != null
+                    ? collision.rigidbody.GetPointVelocity(contact.point)
+                    : Vector3.zero;
+                float relativeNormalSpeed = Vector3.Dot(body.linearVelocity - supportVelocity, contact.normal);
+                bool separating = relativeNormalSpeed > 0.05f;
+                if (!separating)
+                {
+                    hasFreshSolidSupportContact = true;
+                    if (hasEligibleStaticSupport && relativeNormalSpeed >= -0.05f)
+                        hasFreshGroundContact = true;
+                }
             }
 
             Vector3 contactNormal = contact.normal;
@@ -543,7 +600,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
 
     private void OnDisable()
     {
-        ResetHopWait();
+        ResetHopContacts();
         hasBlockingContact = false;
         strongestBlockingNormal = Vector3.zero;
         strongestBlockingDot = -0.05f;
@@ -566,8 +623,6 @@ public sealed class TumbleweedMovement : NetworkBehaviour
 
     private void OnEnable()
     {
-        groundedRollTime = 0f;
-        hasFreshGroundContact = false;
-        DrawNextHopDelay();
+        ResetHopContacts();
     }
 }

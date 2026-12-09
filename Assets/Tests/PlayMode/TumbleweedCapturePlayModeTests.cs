@@ -65,6 +65,22 @@ namespace RageQuitting.Tests.PlayMode
             AssertNoActiveSession();
             CreateGround();
             GameObject weed = CreateWeed(new Vector3(0f, 0.65f, 0f), 0.3f, 10);
+            Component movement = weed.GetComponent(TypeByName("TumbleweedMovement"));
+            Rigidbody weedBody = weed.GetComponent<Rigidbody>();
+            ((Behaviour)movement).enabled = true;
+            weedBody.isKinematic = false;
+            yield return Until(() => !weedBody.isKinematic, "captured visual phase dynamics");
+            weedBody.linearVelocity = Vector3.forward * 5f;
+            for (int i = 0; i < 12; i++) yield return new WaitForFixedUpdate();
+            Quaternion seededVisualPhase = Get<Quaternion>(movement, "CaptureRotation");
+            Assert.That(Quaternion.Angle(seededVisualPhase, Quaternion.identity), Is.GreaterThan(10f),
+                "Capture pose coverage starts from a rotated independent visual phase.");
+            weedBody.position = new Vector3(0f, 0.65f, 0f);
+            weedBody.rotation = Quaternion.Euler(0f, 45f, 0f);
+            Physics.SyncTransforms();
+            yield return null;
+            ((Behaviour)movement).enabled = false;
+            weedBody.isKinematic = true;
             GameObject healthy = CreatePlayerFixture("Healthy capture target", new Vector3(0f, 0f, 0f));
             GameObject downed = CreatePlayerFixture("Downed capture target", new Vector3(0.2f, 0f, 0f));
             Behaviour healthyInventory = (Behaviour)healthy.AddComponent(TypeByName("PlayerInventory"));
@@ -80,6 +96,17 @@ namespace RageQuitting.Tests.PlayMode
 
             yield return Until(() => Get<bool>(healthy.GetComponent(TypeByName("PlayerTemporaryStatusController")), "IsTumbleweedCaptured")
                 && Get<bool>(downed.GetComponent(TypeByName("PlayerTemporaryStatusController")), "IsTumbleweedCaptured"), "both overlap captures");
+            Component healthyStatus = healthy.GetComponent(TypeByName("PlayerTemporaryStatusController"));
+            object snapshot = healthyStatus.GetType().GetMethod("CaptureSnapshot", Instance).Invoke(healthyStatus, null);
+            Quaternion captureRotation = Get<Quaternion>(movement, "CaptureRotation");
+            Vector3 expectedCapturePosition = weed.transform.position + captureRotation
+                * (Vector3)snapshot.GetType().GetField("TumbleweedOffset").GetValue(snapshot);
+            Quaternion expectedCaptureRotation = captureRotation
+                * (Quaternion)snapshot.GetType().GetField("TumbleweedRelativeRotation").GetValue(snapshot);
+            Assert.That(Vector3.Distance(healthy.transform.position, expectedCapturePosition), Is.LessThan(0.03f),
+                "Captured players follow the independent visual phase for their position offset.");
+            Assert.That(Quaternion.Angle(healthy.transform.rotation, expectedCaptureRotation), Is.LessThan(1f),
+                "Captured players follow the independent visual phase for their relative rotation.");
 
             Assert.That(Get<bool>(healthy.GetComponent(TypeByName("PlayerTemporaryStatusController")), "BlocksControls"), Is.True);
             Assert.That(Get<bool>(healthy.GetComponent(TypeByName("PlayerTemporaryStatusController")), "BlocksActions"), Is.True);
@@ -115,6 +142,9 @@ namespace RageQuitting.Tests.PlayMode
             AssertNoActiveSession();
             CreateGround();
             GameObject weed = CreateWeed(new Vector3(0f, 0.65f, 0f), 0.35f, 10);
+            Component movement = weed.GetComponent(TypeByName("TumbleweedMovement"));
+            Quaternion independentPhase = Quaternion.Euler(25f, 0f, 0f);
+            Set(movement, "visualWorldRotation", independentPhase);
             GameObject itemPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
                 "Assets/Prefabs/New/EquippableItems/Axe.prefab");
             Assert.That(itemPrefab, Is.Not.Null);
@@ -126,6 +156,7 @@ namespace RageQuitting.Tests.PlayMode
             Component equippable = item.GetComponent(TypeByName("EquippableItem"));
             Assert.That(physics, Is.Not.Null);
             Assert.That(equippable, Is.Not.Null);
+            Quaternion originalToolRotation = item.transform.rotation;
             GameObject pickupPlayer = CreatePlayerFixture("Pickup gate player", new Vector3(5f, 0f, 0f));
             Behaviour inventory = (Behaviour)pickupPlayer.AddComponent(TypeByName("PlayerInventory"));
             inventory.enabled = false;
@@ -137,6 +168,15 @@ namespace RageQuitting.Tests.PlayMode
                 "loose tool capture (returning=" + Get<bool>(physics, "IsReturning")
                 + ", immune=" + Get<bool>(physics, "IsTumbleweedImmune")
                 + ", colliders=" + item.GetComponentsInChildren<Collider>(true).Length + ")");
+            Rigidbody weedBody = weed.GetComponent<Rigidbody>();
+            weedBody.rotation = Quaternion.Euler(0f, 60f, 0f);
+            Physics.SyncTransforms();
+            yield return new WaitForFixedUpdate();
+            Vector3 expectedToolPosition = weed.transform.position + independentPhase * new Vector3(0.42f, 0.15f, 0f);
+            Assert.That(Vector3.Distance(item.transform.position, expectedToolPosition), Is.LessThan(0.05f),
+                "Captured loose tools follow the independent phase for their position offset.");
+            Assert.That(Quaternion.Angle(item.transform.rotation, originalToolRotation), Is.LessThan(1f),
+                "Changing the physical root after capture does not rotate a tool away from its phase-relative pose.");
             Assert.That(Array.Exists(colliders, collider => collider != null && !collider.enabled), Is.True);
             Vector3 capturedPosition = item.transform.position;
             Call(physics, "ReturnToRespawnPoint");
@@ -535,7 +575,7 @@ namespace RageQuitting.Tests.PlayMode
         }
 
         [UnityTest]
-        public IEnumerator TumbleweedHopsOnlyAfterGroundedRollingAndKeepsShortRepeatArcs()
+        public IEnumerator TumbleweedHopsImmediatelyOnLandingWithVariableStrength()
         {
 #if !UNITY_EDITOR
             Assert.Ignore("Uses the authored Tumbleweed prefab available only in the Editor.");
@@ -550,6 +590,7 @@ namespace RageQuitting.Tests.PlayMode
             bool landed = false;
             Quaternion initialRotation = body.rotation;
             float simulatedStart = Time.fixedTime;
+            float descentStart = simulatedStart;
             while (Time.fixedTime - simulatedStart < 3f && !landed)
             {
                 yield return new WaitForFixedUpdate();
@@ -562,34 +603,39 @@ namespace RageQuitting.Tests.PlayMode
                 }
             }
             Assert.That(landed, Is.True, "The elevated tumbleweed should land on the flat fixture ground.");
+            Assert.That(Time.fixedTime - descentStart, Is.GreaterThan(1.5f),
+                "Reduced gravity should make an elevated fall take substantially longer than full gravity.");
             Assert.That(Quaternion.Angle(initialRotation, body.rotation), Is.GreaterThan(0.1f),
                 "Planar steering and rolling torque continue while the ball falls through air.");
 
             Object.Destroy(ball);
             yield return null;
+            UnityEngine.Random.State randomState = UnityEngine.Random.state;
+            scope.RestoreWith(() => UnityEngine.Random.state = randomState);
+            UnityEngine.Random.InitState(93471);
             ball = CreateMovingWeed(new Vector3(0f, 0.65f, 0f), Vector3.right);
             body = ball.GetComponent<Rigidbody>();
+            Component movement = ball.GetComponent(TypeByName("TumbleweedMovement"));
             yield return Until(() => !body.isKinematic, "ground-level hop dynamics");
+            Set(movement, "hopImpulse", 1.2f);
+            Set(movement, "hopImpulseVariation", 0.1f);
             body.linearVelocity = Vector3.right * 1.2f;
             body.angularVelocity = Vector3.zero;
-            for (int i = 0; i < 5; i++)
-            {
-                yield return new WaitForFixedUpdate();
-                Assert.That(Mathf.Abs(body.linearVelocity.y), Is.LessThan(0.05f),
-                    "The cadence sample starts after the prefab rests on level ground.");
-            }
 
             List<float> peakTimes = new();
             List<float> peakHeights = new();
             List<float> launchTimes = new();
             List<float> landingTimes = new();
+            List<float> qualifyingGroundContactTimes = new();
+            List<float> launchSpeeds = new();
             float baseline = body.position.y;
             float currentPeak = baseline;
             bool rising = false;
             bool awaitingLanding = false;
+            bool recordedGroundContactForCurrentArc = false;
             float previousVerticalVelocity = body.linearVelocity.y;
             simulatedStart = Time.fixedTime;
-            while (Time.fixedTime - simulatedStart < 8f && peakTimes.Count < 4)
+            while (Time.fixedTime - simulatedStart < 14f && peakTimes.Count < 5)
             {
                 yield return new WaitForFixedUpdate();
                 float verticalVelocity = body.linearVelocity.y;
@@ -598,6 +644,7 @@ namespace RageQuitting.Tests.PlayMode
                 {
                     rising = true;
                     launchTimes.Add(Time.fixedTime);
+                    launchSpeeds.Add(verticalVelocity);
                 }
                 if (rising && previousVerticalVelocity > 0f && verticalVelocity <= 0f)
                 {
@@ -605,10 +652,17 @@ namespace RageQuitting.Tests.PlayMode
                     peakHeights.Add(currentPeak - baseline);
                     rising = false;
                     awaitingLanding = true;
+                    recordedGroundContactForCurrentArc = false;
                     baseline = currentPeak;
                     currentPeak = body.position.y;
                 }
-                if (awaitingLanding && body.position.y <= 0.68f && verticalVelocity <= 0.05f)
+                if (awaitingLanding && !recordedGroundContactForCurrentArc
+                    && Get<bool>(movement, "hasFreshGroundContact"))
+                {
+                    qualifyingGroundContactTimes.Add(Time.fixedTime);
+                    recordedGroundContactForCurrentArc = true;
+                }
+                if (awaitingLanding && body.position.y <= 0.66f && Mathf.Abs(verticalVelocity) <= 0.05f)
                 {
                     landingTimes.Add(Time.fixedTime);
                     awaitingLanding = false;
@@ -617,17 +671,90 @@ namespace RageQuitting.Tests.PlayMode
                 previousVerticalVelocity = verticalVelocity;
             }
 
-            Assert.That(peakTimes.Count, Is.GreaterThanOrEqualTo(3),
+            UnityEngine.Random.state = randomState;
+            Assert.That(launchTimes.Count, Is.GreaterThanOrEqualTo(5),
+                $"Repeated launches are required to measure each landing-to-launch interval. launches={string.Join(",", launchTimes)} landings={string.Join(",", landingTimes)}.");
+            Assert.That(launchTimes[0] - simulatedStart, Is.InRange(-0.0001f, Time.fixedDeltaTime * 2f + 0.0001f),
+                $"A ball already moving while supported should launch on its first qualifying contact tick. firstLaunch={launchTimes[0]}, start={simulatedStart}.");
+            Assert.That(peakTimes.Count, Is.GreaterThanOrEqualTo(4),
                 $"Grounded rolling should trigger repeated short hops. launches={string.Join(",", launchTimes)} peaks={string.Join(",", peakTimes)} landings={string.Join(",", landingTimes)} heights={string.Join(",", peakHeights)}.");
-            for (int i = 0; i < 3; i++)
+            Assert.That(landingTimes.Count, Is.GreaterThanOrEqualTo(4),
+                $"Each sampled hop should return to ground. launches={string.Join(",", launchTimes)} peaks={string.Join(",", peakTimes)} landings={string.Join(",", landingTimes)}.");
+            for (int i = 0; i < 4; i++)
             {
-                Assert.That(peakHeights[i], Is.InRange(0.09f, 0.18f),
-                    $"Hop {i + 1} should reach roughly 10–15 cm above its launch surface. launches={string.Join(",", launchTimes)} peaks={string.Join(",", peakTimes)} landings={string.Join(",", landingTimes)} heights={string.Join(",", peakHeights)}.");
-                if (i > 0)
-                    Assert.That(launchTimes[i] - launchTimes[i - 1], Is.InRange(0.48f, 0.98f),
-                        $"Launch intervals should stay near 0.5–0.9 seconds. launches={string.Join(",", launchTimes)} peaks={string.Join(",", peakTimes)} landings={string.Join(",", landingTimes)} heights={string.Join(",", peakHeights)}.");
+                Assert.That(peakHeights[i], Is.InRange(0.40f, 0.68f),
+                    $"Hop height should follow the authored 1.2 N·s impulse with 10% variation. heights={string.Join(",", peakHeights)}.");
+                Assert.That(launchSpeeds[i], Is.InRange(1.3f, 1.7f),
+                    $"Launch speed should reflect the randomized impulse and 0.8 kg body mass. speeds={string.Join(",", launchSpeeds)}.");
+                Assert.That(launchTimes[i + 1] - landingTimes[i], Is.InRange(-0.0001f, Time.fixedDeltaTime * 4f + 0.0001f),
+                    $"The next hop should begin within two to four sampled steps of resolved landing. launches={string.Join(",", launchTimes)} landings={string.Join(",", landingTimes)}.");
             }
+            if (qualifyingGroundContactTimes.Count >= 4)
+            {
+                for (int i = 0; i < 4; i++)
+                    Assert.That(launchTimes[i + 1] - qualifyingGroundContactTimes[i],
+                        Is.InRange(-0.0001f, Time.fixedDeltaTime * 2f + 0.0001f),
+                        $"A qualified ground contact should cause the hop within one to two fixed ticks. contacts={string.Join(",", qualifyingGroundContactTimes)} launches={string.Join(",", launchTimes)}.");
+            }
+            float minimumHeight = peakHeights[0];
+            float maximumHeight = peakHeights[0];
+            for (int i = 1; i < 4; i++)
+            {
+                minimumHeight = Mathf.Min(minimumHeight, peakHeights[i]);
+                maximumHeight = Mathf.Max(maximumHeight, peakHeights[i]);
+            }
+            Assert.That(maximumHeight - minimumHeight, Is.GreaterThan(0.02f),
+                $"Nonzero impulse variation should produce measurably different heights. heights={string.Join(",", peakHeights)}.");
             Assert.That(body.position.x, Is.GreaterThan(1f), "The tumbleweed keeps advancing while it hops.");
+#endif
+        }
+
+        [UnityTest]
+        public IEnumerator TumbleweedVisualRollUsesPlanarSpeedAndFreezesAtZero()
+        {
+#if !UNITY_EDITOR
+            Assert.Ignore("Uses the authored Tumbleweed prefab available only in the Editor.");
+            yield break;
+#else
+            AssertNoActiveSession();
+            CreateGround();
+            GameObject ball = CreateMovingWeed(new Vector3(0f, 0.65f, 0f), Vector3.right);
+            Rigidbody body = ball.GetComponent<Rigidbody>();
+            Component movement = ball.GetComponent(TypeByName("TumbleweedMovement"));
+            Transform visualRoot = ball.transform.Find("VisualRoot");
+            Assert.That(visualRoot, Is.Not.Null, "The authored visual hierarchy is isolated under VisualRoot.");
+            yield return Until(() => !body.isKinematic, "visual-roll dynamics");
+
+            Set(movement, "maximumVisualRollSpeed", 75f);
+            float maximumSpeed = Get<float>(movement, "maximumSpeed");
+            body.linearVelocity = Vector3.right * 0.6f;
+            Quaternion start = Get<Quaternion>(movement, "CaptureRotation");
+            yield return new WaitForFixedUpdate();
+            Quaternion slowPhase = Get<Quaternion>(movement, "CaptureRotation");
+            float slowStepAngle = Quaternion.Angle(start, slowPhase);
+            float expectedSlowStep = 75f * (0.6f / maximumSpeed) * Time.fixedDeltaTime;
+            Assert.That(slowStepAngle, Is.EqualTo(expectedSlowStep).Within(0.08f),
+                "Visual roll rate matches clamped planar speed divided by the authored maximum speed.");
+            yield return null;
+            Assert.That(Quaternion.Angle(slowPhase, visualRoot.rotation), Is.LessThan(0.5f),
+                "LateUpdate applies the same world phase to VisualRoot.");
+
+            body.linearVelocity = Vector3.right * 1.2f;
+            Quaternion fasterStart = Get<Quaternion>(movement, "CaptureRotation");
+            yield return new WaitForFixedUpdate();
+            float fasterStepAngle = Quaternion.Angle(fasterStart, Get<Quaternion>(movement, "CaptureRotation"));
+            Assert.That(fasterStepAngle, Is.InRange(slowStepAngle * 1.7f, slowStepAngle * 2.3f),
+                "Visual roll rate scales with planar speed while the physical Rigidbody rolls independently.");
+
+            Set(movement, "maximumVisualRollSpeed", 0f);
+            Quaternion frozen = Get<Quaternion>(movement, "CaptureRotation");
+            Quaternion physicalStart = body.rotation;
+            body.angularVelocity = Vector3.up * 3f;
+            for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+            Assert.That(Quaternion.Angle(frozen, Get<Quaternion>(movement, "CaptureRotation")), Is.LessThan(0.05f),
+                "Zero configured visual speed freezes orientation independently of root angular velocity.");
+            Assert.That(Quaternion.Angle(physicalStart, body.rotation), Is.GreaterThan(0.1f),
+                "Physical Rigidbody rotation continues while visual rolling is frozen.");
 #endif
         }
 
@@ -676,6 +803,8 @@ namespace RageQuitting.Tests.PlayMode
             bool clientAboveHopHeight = false;
             float maximumRemoteRise = 0f;
             float initialRemoteY = clientObject.transform.position.y;
+            float clientTroughY = initialRemoteY;
+            float clientPeakY = initialRemoteY;
             float startTime = Time.realtimeSinceStartup;
             while (Time.realtimeSinceStartup - startTime < 8f
                    && (serverHopCycles < 2 || clientHopCycles < 2))
@@ -690,11 +819,24 @@ namespace RageQuitting.Tests.PlayMode
                     serverHopCycles++;
                     serverAboveHopHeight = false;
                 }
-                if (clientY > initialRemoteY + 0.055f) clientAboveHopHeight = true;
-                if (clientAboveHopHeight && clientY < initialRemoteY + 0.03f)
+                if (!clientAboveHopHeight)
                 {
-                    clientHopCycles++;
-                    clientAboveHopHeight = false;
+                    clientTroughY = Mathf.Min(clientTroughY, clientY);
+                    if (clientY - clientTroughY >= 0.10f)
+                    {
+                        clientAboveHopHeight = true;
+                        clientPeakY = clientY;
+                    }
+                }
+                else
+                {
+                    clientPeakY = Mathf.Max(clientPeakY, clientY);
+                    if (clientPeakY - clientY >= 0.10f)
+                    {
+                        clientHopCycles++;
+                        clientAboveHopHeight = false;
+                        clientTroughY = clientY;
+                    }
                 }
             }
 
@@ -825,11 +967,14 @@ namespace RageQuitting.Tests.PlayMode
             GameObject ball = Object.Instantiate(weedPrefab, new Vector3(5f, 0.65f, 0f), Quaternion.identity);
             scope.Own(ball);
             SetCaptureTiming(ball, 1.4f, 0.4f, 10);
+            Component ballMovement = ball.GetComponent(TypeByName("TumbleweedMovement"));
+            Quaternion independentPhase = Quaternion.Euler(25f, 0f, 0f);
+            Set(ballMovement, "visualWorldRotation", independentPhase);
             NetworkObject ballNetwork = ball.GetComponent<NetworkObject>();
             ballNetwork.Spawn();
             Rigidbody ballBody = ball.GetComponent<Rigidbody>();
             ballBody.isKinematic = true;
-            ((Behaviour)ball.GetComponent(TypeByName("TumbleweedMovement"))).enabled = false;
+            ((Behaviour)ballMovement).enabled = false;
             Assert.That(ballNetwork.DestroyWithScene, Is.True,
                 "The spawned server ball must be destroyed when its Stage02 scene unloads.");
             Component hostStatus = remotePlayer.GetComponent(TypeByName("PlayerTemporaryStatusController"));
@@ -870,6 +1015,17 @@ namespace RageQuitting.Tests.PlayMode
                 "The late observer replica retains the scene-destruction lifecycle flag.");
             yield return Until(() => Get<bool>(lateRemotePlayer.GetComponent(TypeByName("PlayerTemporaryStatusController")),
                 "IsTumbleweedCaptured"), "late observer capture state");
+            yield return null;
+            Assert.That(Quaternion.Angle(Get<Quaternion>(ballMovement, "CaptureRotation"), independentPhase), Is.LessThan(1f),
+                "The host retains the seeded world-space phase independently of the physical root.");
+            Assert.That(Quaternion.Angle(ball.transform.rotation, independentPhase), Is.GreaterThan(10f),
+                "The test phase remains distinct from the host physical root rotation.");
+            NetworkObject ownerStatusObject = owner.LocalClient.PlayerObject;
+            Component ownerStatusForPose = ownerStatusObject.GetComponent(TypeByName("PlayerTemporaryStatusController"));
+            Component observerStatusForPose = lateRemotePlayer.GetComponent(TypeByName("PlayerTemporaryStatusController"));
+            AssertCapturedPose(remotePlayer.transform, hostStatus, ball, "host");
+            AssertCapturedPose(ownerStatusObject.transform, ownerStatusForPose, ownerBall.gameObject, "owner");
+            AssertCapturedPose(lateRemotePlayer.transform, observerStatusForPose, observerBall.gameObject, "late observer");
             yield return Until(() => !Get<bool>(hostStatus, "IsTumbleweedCaptured"), "server timed release");
             yield return Until(() => !Get<bool>(owner.LocalClient.PlayerObject.GetComponent(TypeByName("PlayerTemporaryStatusController")),
                 "IsTumbleweedCaptured"), "owner timed release");
@@ -890,7 +1046,7 @@ namespace RageQuitting.Tests.PlayMode
             owner.LocalClient.PlayerObject.transform.position = ball.transform.position;
             yield return Until(() => Vector3.Distance(remotePlayer.transform.position, ball.transform.position) < 0.3f,
                 "remote owner returns to ball");
-            SetCaptureTiming(ball, 5f, 0.2f, 10);
+            SetCaptureTiming(ball, 5f, 0.8f, 10);
             yield return Until(() => Get<bool>(hostStatus, "IsTumbleweedCaptured"), "second capture before source despawn");
             Assert.That(owner.IsConnectedClient, Is.True);
             ballNetwork.Despawn(false);
@@ -1165,6 +1321,16 @@ namespace RageQuitting.Tests.PlayMode
             float forwardSpeed = Vector3.Dot(Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up), reflectedHeading);
             Assert.That(forwardSpeed, Is.GreaterThanOrEqualTo(0f),
                 "The velocity after reflection must point along the new heading.");
+            Quaternion phaseBeforeTravelStep = Get<Quaternion>(movement, "CaptureRotation");
+            Vector3 actualTravelDirection = Vector3.ProjectOnPlane(body.linearVelocity, Vector3.up).normalized;
+            yield return new WaitForFixedUpdate();
+            Quaternion phaseAfterTravelStep = Get<Quaternion>(movement, "CaptureRotation");
+            Quaternion visualDelta = phaseAfterTravelStep * Quaternion.Inverse(phaseBeforeTravelStep);
+            visualDelta.ToAngleAxis(out float visualAngle, out Vector3 visualAxis);
+            Vector3 expectedVisualAxis = Vector3.Cross(Vector3.up, actualTravelDirection).normalized;
+            Assert.That(visualAngle, Is.GreaterThan(0.01f), $"{label} reflected travel advances visual phase.");
+            Assert.That(Vector3.Dot(visualAxis, expectedVisualAxis), Is.GreaterThan(0.95f),
+                $"{label} visual phase uses the world roll axis for actual reflected travel. delta={visualDelta}, axis={visualAxis}, expected={expectedVisualAxis}.");
             Assert.That(ball.GetComponent<NetworkObject>(), Is.SameAs(networkObject));
             Object.Destroy(ball);
             Object.Destroy(wall);
@@ -1357,6 +1523,20 @@ namespace RageQuitting.Tests.PlayMode
         private static object Get(object target, string name) => target.GetType().GetProperty(name, Instance)?.GetValue(target)
             ?? target.GetType().GetField(name, Instance)?.GetValue(target);
         private static T Get<T>(object target, string name) => (T)Get(target, name);
+        private static void AssertCapturedPose(Transform target, Component status, GameObject weed, string label)
+        {
+            Component movement = weed.GetComponent(TypeByName("TumbleweedMovement"));
+            Quaternion phase = Get<Quaternion>(movement, "CaptureRotation");
+            object snapshot = status.GetType().GetMethod("CaptureSnapshot", Instance).Invoke(status, null);
+            Vector3 offset = (Vector3)snapshot.GetType().GetField("TumbleweedOffset").GetValue(snapshot);
+            Quaternion relativeRotation = (Quaternion)snapshot.GetType().GetField("TumbleweedRelativeRotation").GetValue(snapshot);
+            Assert.That(Quaternion.Angle(weed.transform.rotation, phase), Is.GreaterThan(10f),
+                $"The {label} replica keeps the seeded visual phase separate from physical root rotation.");
+            Assert.That(Vector3.Distance(target.position, weed.transform.position + phase * offset), Is.LessThan(0.06f),
+                $"The {label} captured character uses the replicated phase for its offset.");
+            Assert.That(Quaternion.Angle(target.rotation, phase * relativeRotation), Is.LessThan(2f),
+                $"The {label} captured character uses the replicated phase for its relative rotation.");
+        }
         private static void Set(object target, string name, object value)
         {
             FieldInfo field = target.GetType().GetField(name, Instance);
