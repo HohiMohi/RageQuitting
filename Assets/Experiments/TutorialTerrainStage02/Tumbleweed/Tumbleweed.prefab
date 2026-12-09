@@ -1240,9 +1240,9 @@ MonoBehaviour:
   acceleration: 4.4
   maximumSpeed: 5
   rollingTorque: 1.8
-  hopImpulse: 1.1
-  hopIntervalMinimum: 2.8
-  hopIntervalMaximum: 5.2
+  hopImpulse: 1.4
+  hopIntervalMinimum: 0.22
+  hopIntervalMaximum: 0.55
   waterFloatHeight: 0.26
   waterFloatStrength: 20
   waterVerticalDamping: 9

@@ -16,9 +16,11 @@ public sealed class TumbleweedMovement : NetworkBehaviour
 
     [Header("Rolling and hopping")]
     [SerializeField, Min(0f)] private float rollingTorque = 1.8f;
-    [SerializeField, Min(0f)] private float hopImpulse = 1.1f;
-    [SerializeField, Min(0.1f)] private float hopIntervalMinimum = 2.8f;
-    [SerializeField, Min(0.1f)] private float hopIntervalMaximum = 5.2f;
+    [SerializeField, Min(0f)] private float hopImpulse = 1.4f;
+    [SerializeField, Min(0.1f), Tooltip("Minimum grounded rolling time before the next hop can launch (seconds).")]
+    private float hopIntervalMinimum = 0.22f;
+    [SerializeField, Min(0.1f), Tooltip("Maximum grounded rolling time before the next hop can launch (seconds).")]
+    private float hopIntervalMaximum = 0.55f;
 
     [Header("Water surface")]
     [SerializeField, Min(0f)] private float waterFloatHeight = 0.26f;
@@ -40,7 +42,9 @@ public sealed class TumbleweedMovement : NetworkBehaviour
     private Vector3 strongestBlockingNormal;
     private float strongestBlockingDot = -0.05f;
     private bool hasBlockingContact;
-    private float nextHopTime;
+    private float groundedRollTime;
+    private float nextHopDelay;
+    private bool hasFreshGroundContact;
     private bool offlinePhysicsInitialized;
 
     public SphereCollider CaptureCollider => captureSurface != null ? captureSurface.Collider : null;
@@ -58,7 +62,6 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         ResolveWorldBoundsFromScene();
         Vector3 planarForward = Vector3.ProjectOnPlane(transform.forward, Vector3.up);
         heading = planarForward.sqrMagnitude < 0.001f ? Vector3.forward : planarForward.normalized;
-        ScheduleHop();
     }
 
     public override void OnNetworkSpawn()
@@ -91,10 +94,10 @@ public sealed class TumbleweedMovement : NetworkBehaviour
             }
         }
 
-        float now = Time.fixedTime;
         RefreshIgnoredCollisions();
         if (!HasServerAuthority || body.isKinematic)
         {
+            ResetHopWait();
             return;
         }
 
@@ -113,6 +116,8 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         bool onWater = WaterBody.TryGetContaining(waterProbe, out water);
         RaycastHit groundSupportHit = default;
         bool hasGroundSupport = !onWater && HasGroundSupport(body.position, out groundSupportHit);
+        bool hasRollingContact = !onWater && hasFreshGroundContact;
+        hasFreshGroundContact = false;
         if (onWater || hasGroundSupport)
         {
             recoveryPosition = body.position;
@@ -131,12 +136,22 @@ public sealed class TumbleweedMovement : NetworkBehaviour
 
         if (onWater && water != null)
         {
+            ResetHopWait();
             ApplyWaterFloat(water, heading);
         }
-        else if (now >= nextHopTime && hasGroundSupport)
+        else if (!hasRollingContact || planarVelocity.sqrMagnitude <= 0.04f)
         {
-            body.AddForce(Vector3.up * hopImpulse, ForceMode.Impulse);
-            ScheduleHop();
+            groundedRollTime = 0f;
+        }
+        else
+        {
+            groundedRollTime += Time.fixedDeltaTime;
+            if (groundedRollTime >= nextHopDelay)
+            {
+                body.AddForce(Vector3.up * hopImpulse, ForceMode.Impulse);
+                groundedRollTime = 0f;
+                DrawNextHopDelay();
+            }
         }
 
         if (planarVelocity.sqrMagnitude > 0.04f)
@@ -360,7 +375,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         }
 
         Physics.SyncTransforms();
-        ScheduleHop();
+        ResetHopWait();
         // Keep this NetworkObject alive so future capture state and references survive recovery.
     }
 
@@ -454,11 +469,17 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         }
     }
 
-    private void ScheduleHop()
+    private void DrawNextHopDelay()
     {
         float minimum = Mathf.Max(0.1f, Mathf.Min(hopIntervalMinimum, hopIntervalMaximum));
         float maximum = Mathf.Max(minimum, Mathf.Max(hopIntervalMinimum, hopIntervalMaximum));
-        nextHopTime = Time.fixedTime + Random.Range(minimum, maximum);
+        nextHopDelay = Random.Range(minimum, maximum);
+    }
+
+    private void ResetHopWait()
+    {
+        groundedRollTime = 0f;
+        hasFreshGroundContact = false;
     }
 
     private void OnCollisionEnter(Collision collision)
@@ -473,7 +494,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
 
     private void CollectBlockingContact(Collision collision)
     {
-        if (!HasServerAuthority
+        if (!isActiveAndEnabled || !HasServerAuthority
             || collision.contactCount == 0
             || collision.collider == null
             || collision.collider.GetComponentInParent<PlayerNew>() != null
@@ -484,9 +505,21 @@ public sealed class TumbleweedMovement : NetworkBehaviour
 
         Vector3 blockingNormal = Vector3.zero;
         float blockingDot = -0.05f;
+        bool hasEligibleStaticSupport = collision.collider != null
+            && !collision.collider.isTrigger
+            && (collision.rigidbody == null || collision.rigidbody.isKinematic);
         for (int i = 0; i < collision.contactCount; i++)
         {
-            Vector3 contactNormal = collision.GetContact(i).normal;
+            ContactPoint contact = collision.GetContact(i);
+            if (hasEligibleStaticSupport
+                && contact.thisCollider == movementCollider
+                && contact.separation <= 0.02f
+                && contact.normal.y >= 0.7f)
+            {
+                hasFreshGroundContact = true;
+            }
+
+            Vector3 contactNormal = contact.normal;
             if (contactNormal.y >= 0.7f) continue;
 
             Vector3 planarNormal = Vector3.ProjectOnPlane(contactNormal, Vector3.up);
@@ -510,6 +543,7 @@ public sealed class TumbleweedMovement : NetworkBehaviour
 
     private void OnDisable()
     {
+        ResetHopWait();
         hasBlockingContact = false;
         strongestBlockingNormal = Vector3.zero;
         strongestBlockingDot = -0.05f;
@@ -528,5 +562,12 @@ public sealed class TumbleweedMovement : NetworkBehaviour
         }
 
         ignoredColliders.Clear();
+    }
+
+    private void OnEnable()
+    {
+        groundedRollTime = 0f;
+        hasFreshGroundContact = false;
+        DrawNextHopDelay();
     }
 }

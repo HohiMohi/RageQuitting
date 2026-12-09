@@ -535,6 +535,179 @@ namespace RageQuitting.Tests.PlayMode
         }
 
         [UnityTest]
+        public IEnumerator TumbleweedHopsOnlyAfterGroundedRollingAndKeepsShortRepeatArcs()
+        {
+#if !UNITY_EDITOR
+            Assert.Ignore("Uses the authored Tumbleweed prefab available only in the Editor.");
+            yield break;
+#else
+            AssertNoActiveSession();
+            CreateGround();
+            GameObject ball = CreateMovingWeed(new Vector3(0f, 2.8f, 0f), Vector3.right);
+            Rigidbody body = ball.GetComponent<Rigidbody>();
+            yield return Until(() => !body.isKinematic, "offline hop dynamics");
+
+            bool landed = false;
+            Quaternion initialRotation = body.rotation;
+            float simulatedStart = Time.fixedTime;
+            while (Time.fixedTime - simulatedStart < 3f && !landed)
+            {
+                yield return new WaitForFixedUpdate();
+                if (body.position.y > 0.72f)
+                    Assert.That(body.linearVelocity.y, Is.LessThanOrEqualTo(0.05f),
+                        "An elevated drop must not launch itself while clearly above the ground.");
+                if (body.position.y < 0.72f)
+                {
+                    landed = true;
+                }
+            }
+            Assert.That(landed, Is.True, "The elevated tumbleweed should land on the flat fixture ground.");
+            Assert.That(Quaternion.Angle(initialRotation, body.rotation), Is.GreaterThan(0.1f),
+                "Planar steering and rolling torque continue while the ball falls through air.");
+
+            Object.Destroy(ball);
+            yield return null;
+            ball = CreateMovingWeed(new Vector3(0f, 0.65f, 0f), Vector3.right);
+            body = ball.GetComponent<Rigidbody>();
+            yield return Until(() => !body.isKinematic, "ground-level hop dynamics");
+            body.linearVelocity = Vector3.right * 1.2f;
+            body.angularVelocity = Vector3.zero;
+            for (int i = 0; i < 5; i++)
+            {
+                yield return new WaitForFixedUpdate();
+                Assert.That(Mathf.Abs(body.linearVelocity.y), Is.LessThan(0.05f),
+                    "The cadence sample starts after the prefab rests on level ground.");
+            }
+
+            List<float> peakTimes = new();
+            List<float> peakHeights = new();
+            List<float> launchTimes = new();
+            List<float> landingTimes = new();
+            float baseline = body.position.y;
+            float currentPeak = baseline;
+            bool rising = false;
+            bool awaitingLanding = false;
+            float previousVerticalVelocity = body.linearVelocity.y;
+            simulatedStart = Time.fixedTime;
+            while (Time.fixedTime - simulatedStart < 8f && peakTimes.Count < 4)
+            {
+                yield return new WaitForFixedUpdate();
+                float verticalVelocity = body.linearVelocity.y;
+                currentPeak = Mathf.Max(currentPeak, body.position.y);
+                if (verticalVelocity > 0.05f && !rising)
+                {
+                    rising = true;
+                    launchTimes.Add(Time.fixedTime);
+                }
+                if (rising && previousVerticalVelocity > 0f && verticalVelocity <= 0f)
+                {
+                    peakTimes.Add(Time.fixedTime);
+                    peakHeights.Add(currentPeak - baseline);
+                    rising = false;
+                    awaitingLanding = true;
+                    baseline = currentPeak;
+                    currentPeak = body.position.y;
+                }
+                if (awaitingLanding && body.position.y <= 0.68f && verticalVelocity <= 0.05f)
+                {
+                    landingTimes.Add(Time.fixedTime);
+                    awaitingLanding = false;
+                }
+                if (!rising) baseline = Mathf.Min(baseline, body.position.y);
+                previousVerticalVelocity = verticalVelocity;
+            }
+
+            Assert.That(peakTimes.Count, Is.GreaterThanOrEqualTo(3),
+                $"Grounded rolling should trigger repeated short hops. launches={string.Join(",", launchTimes)} peaks={string.Join(",", peakTimes)} landings={string.Join(",", landingTimes)} heights={string.Join(",", peakHeights)}.");
+            for (int i = 0; i < 3; i++)
+            {
+                Assert.That(peakHeights[i], Is.InRange(0.09f, 0.18f),
+                    $"Hop {i + 1} should reach roughly 10–15 cm above its launch surface. launches={string.Join(",", launchTimes)} peaks={string.Join(",", peakTimes)} landings={string.Join(",", landingTimes)} heights={string.Join(",", peakHeights)}.");
+                if (i > 0)
+                    Assert.That(launchTimes[i] - launchTimes[i - 1], Is.InRange(0.48f, 0.98f),
+                        $"Launch intervals should stay near 0.5–0.9 seconds. launches={string.Join(",", launchTimes)} peaks={string.Join(",", peakTimes)} landings={string.Join(",", landingTimes)} heights={string.Join(",", peakHeights)}.");
+            }
+            Assert.That(body.position.x, Is.GreaterThan(1f), "The tumbleweed keeps advancing while it hops.");
+#endif
+        }
+
+        [UnityTest]
+        public IEnumerator ServerTumbleweedHopsSynchronizeToKinematicClientReplica()
+        {
+#if !UNITY_EDITOR
+            Assert.Ignore("Creates in-process loopback NGO peers, available only in the Editor.");
+            yield break;
+#else
+            AssertNoActiveSession();
+            CreateGround();
+            GameObject weedPrefab = LoadWeedPrefab();
+            playerPrefab = CreateNetworkPlayerPrefab();
+            GameObject itemPrefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/Prefabs/New/EquippableItems/EquippableItem.prefab");
+            Assert.That(itemPrefab, Is.Not.Null);
+            ushort port = ReservePort();
+            host = CreateManager("Tumbleweed hop host", port, weedPrefab, itemPrefab);
+            Assert.That(host.StartHost(), Is.True);
+            host.SetSingleton();
+            yield return Until(() => host.IsListening && host.LocalClient?.PlayerObject != null, "hop host player");
+            owner = CreateManager("Tumbleweed hop client", port, weedPrefab, itemPrefab);
+            Assert.That(owner.StartClient(), Is.True);
+            owner.SetSingleton();
+            yield return Until(() => owner.IsConnectedClient && owner.LocalClient?.PlayerObject != null
+                && host.ConnectedClientsIds.Count == 2, "hop client connection");
+
+            host.SetSingleton();
+            GameObject ball = Object.Instantiate(weedPrefab, new Vector3(10f, 0.65f, 0f), Quaternion.identity);
+            scope.Own(ball);
+            NetworkObject serverObject = ball.GetComponent<NetworkObject>();
+            serverObject.Spawn();
+            Rigidbody serverBody = ball.GetComponent<Rigidbody>();
+            yield return Until(() => FindSpawnedNetworkObject(owner, serverObject.NetworkObjectId) != null,
+                "client tumbleweed replica");
+            NetworkObject clientObject = FindSpawnedNetworkObject(owner, serverObject.NetworkObjectId);
+            Rigidbody clientBody = clientObject.GetComponent<Rigidbody>();
+            Assert.That(serverBody.isKinematic, Is.False, "The server owns the dynamic tumbleweed simulation.");
+            Assert.That(clientBody.isKinematic, Is.True, "The remote Rigidbody stays kinematic under NGO authority.");
+            clientObject.GetComponent<SphereCollider>().enabled = false;
+
+            int serverHopCycles = 0;
+            int clientHopCycles = 0;
+            bool serverAboveHopHeight = false;
+            bool clientAboveHopHeight = false;
+            float maximumRemoteRise = 0f;
+            float initialRemoteY = clientObject.transform.position.y;
+            float startTime = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - startTime < 8f
+                   && (serverHopCycles < 2 || clientHopCycles < 2))
+            {
+                yield return new WaitForFixedUpdate();
+                float serverY = serverBody.position.y;
+                float clientY = clientObject.transform.position.y;
+                maximumRemoteRise = Mathf.Max(maximumRemoteRise, clientY - initialRemoteY);
+                if (serverY > 0.705f) serverAboveHopHeight = true;
+                if (serverAboveHopHeight && serverY < 0.68f)
+                {
+                    serverHopCycles++;
+                    serverAboveHopHeight = false;
+                }
+                if (clientY > initialRemoteY + 0.055f) clientAboveHopHeight = true;
+                if (clientAboveHopHeight && clientY < initialRemoteY + 0.03f)
+                {
+                    clientHopCycles++;
+                    clientAboveHopHeight = false;
+                }
+            }
+
+            Assert.That(serverHopCycles, Is.GreaterThanOrEqualTo(2), "The authoritative server completes repeat hops.");
+            Assert.That(maximumRemoteRise, Is.GreaterThan(0.08f), "The kinematic replica receives vertical movement.");
+            Assert.That(clientHopCycles, Is.GreaterThanOrEqualTo(2),
+                "Repeated server hops appear as distinct rise and return cycles on the interpolated remote transform.");
+            Assert.That(Mathf.Abs(clientObject.transform.position.y - serverBody.position.y), Is.LessThan(0.4f),
+                "The remote transform stays near the authoritative server position.");
+#endif
+        }
+
+        [UnityTest]
         public IEnumerator TumbleweedReflectsHeadOnAndAngledWallsButContinuesAlongGrazingFace()
         {
 #if !UNITY_EDITOR
