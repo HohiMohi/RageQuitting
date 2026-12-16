@@ -944,6 +944,7 @@ GameObject:
   - component: {fileID: 1241689589686839236}
   - component: {fileID: 4030815329083917838}
   - component: {fileID: 3183613698300328521}
+  - component: {fileID: 3628251807970058953}
   m_Layer: 8
   m_Name: PlayerNew
   m_TagString: Player
@@ -1289,6 +1290,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::PlayerActionController
   ShowTopMostFoldoutHeaderGroup: 1
+  _toolActionAudioPilot: {fileID: 3628251807970058953}
   baseActionRange: 0.9
   baseActionCooldown: 1
   baseRepeatAction: 0
@@ -1425,6 +1427,7 @@ MonoBehaviour:
   playerTurnFeedback: {fileID: 0}
   cameraFeedbackComposer: {fileID: 0}
   toolAudioSource: {fileID: 0}
+  toolActionAudioPilot: {fileID: 3628251807970058953}
   firstPersonRenderLayer: 30
   firstPersonNearClipPlane: 0.01
   rootLocalPosition: {x: 0, y: -0.24, z: 0.95}
@@ -1986,6 +1989,65 @@ MonoBehaviour:
   outlineMaterial: {fileID: 2100000, guid: 79459efec17a4d00a321bdcc27bbc385, type: 2}
   worldHeightOffset: 0.6
   hideDistance: 25
+--- !u!114 &3628251807970058953
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1958055688446606850}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3aae3e39ab0ac0a49b712948e9098817, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::ToolActionAudioPilot
+  toolsMixerGroup: {fileID: -4289311309342168394, guid: 7098c9448b43bc843994de33b01ee69e, type: 2}
+  whooshVolume: 0.8
+  contactVolume: 0.9
+  progressVolume: 0.7
+  profiledToolWhooshVolume: 0.68
+  profiledToolContactVolume: 0.8
+  profiledToolProgressVolume: 0.9
+  pitchVariation: 0.06
+  axeWhooshes:
+  - {fileID: 8300000, guid: baa7324a3bc495a44bc64cb11fb2dc8a, type: 3}
+  - {fileID: 8300000, guid: 3887a8aef3381324a8eca06b0d4d9783, type: 3}
+  - {fileID: 8300000, guid: 22a661cf94c0fa147adb57f4aeb43530, type: 3}
+  hammerWhooshes:
+  - {fileID: 8300000, guid: f47524869b4c3fc40a1012348ea5ef36, type: 3}
+  - {fileID: 8300000, guid: 4f24bcd2af760134296242c12bf6de57, type: 3}
+  - {fileID: 8300000, guid: 3f213174d51bb7c42b53c0c9b85666ed, type: 3}
+  pickaxeWhooshes:
+  - {fileID: 8300000, guid: f47524869b4c3fc40a1012348ea5ef36, type: 3}
+  - {fileID: 8300000, guid: baa7324a3bc495a44bc64cb11fb2dc8a, type: 3}
+  shovelWhooshes:
+  - {fileID: 8300000, guid: 22a661cf94c0fa147adb57f4aeb43530, type: 3}
+  - {fileID: 8300000, guid: 3f213174d51bb7c42b53c0c9b85666ed, type: 3}
+  wrenchWhooshes:
+  - {fileID: 8300000, guid: 3887a8aef3381324a8eca06b0d4d9783, type: 3}
+  - {fileID: 8300000, guid: baa7324a3bc495a44bc64cb11fb2dc8a, type: 3}
+  crowbarWhooshes:
+  - {fileID: 8300000, guid: 4f24bcd2af760134296242c12bf6de57, type: 3}
+  - {fileID: 8300000, guid: f47524869b4c3fc40a1012348ea5ef36, type: 3}
+  woodContacts:
+  - {fileID: 8300000, guid: ce51421100e789143ba9be7c4997ebdc, type: 3}
+  - {fileID: 8300000, guid: 88036b74840f99743bc3d03c1adf6d8e, type: 3}
+  - {fileID: 8300000, guid: 2cd905abeaf743d48b2efc14f703025f, type: 3}
+  metalContacts:
+  - {fileID: 8300000, guid: da69f2d76437abe4ebf43182f25a161a, type: 3}
+  - {fileID: 8300000, guid: 696f5493417ad5f48b962684081323ed, type: 3}
+  - {fileID: 8300000, guid: d5d9c986cc9611d4893def7dded8ef73, type: 3}
+  stoneContacts:
+  - {fileID: 8300000, guid: 35447a42838b22c4a9d9f5c7d1cd058a, type: 3}
+  soilContacts:
+  - {fileID: 8300000, guid: 775e90c7e9c6e3e4eacc1a0432b25b52, type: 3}
+  defaultContacts:
+  - {fileID: 8300000, guid: 35447a42838b22c4a9d9f5c7d1cd058a, type: 3}
+  woodWorkAccent: {fileID: 8300000, guid: f6daba772388d004ba0916ab4cdf4f22, type: 3}
+  nailWorkAccent: {fileID: 8300000, guid: fbe342852f657d441b226de64e3bfc5c, type: 3}
+  pickaxeWorkAccent: {fileID: 8300000, guid: bdcf9bf84ca571a499d246bcaa654b6c, type: 3}
+  shovelWorkAccent: {fileID: 8300000, guid: fed59750595d8c54b9cf20d790f7797a, type: 3}
+  wrenchWorkAccent: {fileID: 8300000, guid: b3136152377b62b42839a715be6fc27f, type: 3}
 --- !u!1 &2125495619788192507
 GameObject:
   m_ObjectHideFlags: 0

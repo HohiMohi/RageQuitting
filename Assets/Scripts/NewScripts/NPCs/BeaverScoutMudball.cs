@@ -8,6 +8,7 @@ public sealed class BeaverScoutMudball : NetworkBehaviour
 {
     [SerializeField] private GameObject splashPrefab;
     [SerializeField, Min(0.05f)] private float splashLifetime = 0.65f;
+    [SerializeField] private NPCAudioProfile audioProfile;
 
     private float mudGainPercentagePoints = 15f;
     private ExternalImpulseProfileSO impulseProfile;
@@ -105,8 +106,14 @@ public sealed class BeaverScoutMudball : NetworkBehaviour
         {
             if (resolvedByCollision)
             {
-                if (IsSpawned) PresentSplashClientRpc(position);
-                else PresentSplash(position);
+                int audioClipIndex = audioProfile != null
+                    ? audioProfile.ChooseClipIndex(NPCAudioCue.MudballSplash, NPCAudioProfile.NextRandomIndex(), out _)
+                    : -1;
+                if (IsSpawned)
+                {
+                    PresentSplashClientRpc(position, audioClipIndex);
+                }
+                else PresentSplash(position, audioClipIndex);
             }
             if (IsSpawned) NetworkObject.Despawn(true);
             else Destroy(gameObject);
@@ -114,16 +121,20 @@ public sealed class BeaverScoutMudball : NetworkBehaviour
     }
 
     [ClientRpc]
-    private void PresentSplashClientRpc(Vector3 position)
+    private void PresentSplashClientRpc(Vector3 position, int audioClipIndex)
     {
-        PresentSplash(position);
+        PresentSplash(position, audioClipIndex);
     }
 
-    private void PresentSplash(Vector3 position)
+    private void PresentSplash(Vector3 position, int audioClipIndex)
     {
-        if (splashPrefab == null) return;
-        GameObject splash = Instantiate(splashPrefab, position, Quaternion.identity);
-        Destroy(splash, Mathf.Max(0.05f, splashLifetime));
+        if (splashPrefab != null)
+        {
+            GameObject splash = Instantiate(splashPrefab, position, Quaternion.identity);
+            Destroy(splash, Mathf.Max(0.05f, splashLifetime));
+        }
+        if (audioClipIndex >= 0)
+            NPCAudioEmitter.PlayAtPoint(audioProfile, NPCAudioCue.MudballSplash, position, audioClipIndex);
     }
 
     private bool IsSimulationAuthority()

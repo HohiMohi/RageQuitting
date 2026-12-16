@@ -1,0 +1,34 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: bf51b2bcca730f149a991ddc6b84cf72, type: 3}
+  m_Name: ToolInventoryAudioSettings
+  m_EditorClassIdentifier: Assembly-CSharp::ToolInventoryAudioSettings
+  toolsMixerGroup: {fileID: -4289311309342168394, guid: 7098c9448b43bc843994de33b01ee69e, type: 2}
+  pickupClip: {fileID: 8300000, guid: 79e989e40785e6e47b66eda1a0726979, type: 3}
+  equipClip: {fileID: 8300000, guid: 2c7fabf39d7627d4f8a6e077accdbecf, type: 3}
+  woodDropClip: {fileID: 8300000, guid: ce51421100e789143ba9be7c4997ebdc, type: 3}
+  metalDropClip: {fileID: 8300000, guid: da69f2d76437abe4ebf43182f25a161a, type: 3}
+  groundDropClip: {fileID: 8300000, guid: 35447a42838b22c4a9d9f5c7d1cd058a, type: 3}
+  soilDropClip: {fileID: 8300000, guid: 775e90c7e9c6e3e4eacc1a0432b25b52, type: 3}
+  pickupGain: 0.8
+  equipGain: 0.7
+  dropGain: 0.7
+  groundDropGain: 1
+  soilDropGain: 0.95
+  inventoryMinimumDistance: 1
+  inventoryMaximumDistance: 8
+  dropMinimumDistance: 1
+  dropMaximumDistance: 12
+  minimumDropNormalSpeed: 0.7
+  footstepSettings: {fileID: 11400000, guid: 8db3ff0ac6904c54e950f6375ee1236e, type: 2}
+  woodSurface: {fileID: 11400000, guid: e551bcca60adf784992c4f2e62cbbd7d, type: 2}
+  roadSurface: {fileID: 11400000, guid: bfd4f665b8c90144f9513f83c78b8770, type: 2}

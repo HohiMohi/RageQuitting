@@ -595,6 +595,8 @@ public sealed class CrowbarStage4NetworkPlayModeTests
         QueueRmb(true); yield return null;
         yield return Until(() => ReadAvailability(serverNail) == "Reserved"
             && ReadAvailability(clientNail) == "Reserved", "owner begin RPC and observer reservation snapshot");
+        Assert.That(IsCrowbarLoopPlaying(serverNail), Is.True, "The accepted reservation starts tension on the host.");
+        Assert.That(IsCrowbarLoopPlaying(clientNail), Is.True, "The replicated reservation starts tension on the remote client.");
         object handle = Read(Read(serverNail, "CrowbarExtractionReadState"), "Handle");
         ulong handleHigh = Convert.ToUInt64(ReadField(handle, "High"));
         Assert.That(handleHigh, Is.Not.Zero);
@@ -628,11 +630,17 @@ public sealed class CrowbarStage4NetworkPlayModeTests
         yield return Until(() => ReadAvailability(serverNail) == "Available", "fresh heartbeat detects blocked line of sight");
         yield return Until(() => ReadAvailability(clientNail) == "Available", "observer receives canceled reservation snapshot");
         Assert.That(ReadAvailability(clientNail), Is.EqualTo("Available"));
+        Assert.That(IsCrowbarLoopPlaying(serverNail), Is.False, "Canceled host tension stops.");
+        Assert.That(IsCrowbarLoopPlaying(clientNail), Is.False, "Canceled observer tension stops.");
+        Assert.That(CountNamedAudioObjects("Crowbar Removal Pop Audio"), Is.Zero,
+            "Cancellation does not play the successful-removal pop.");
 
         Object.Destroy(blocker); blocker = null; yield return null; Physics.SyncTransforms(); AimAtNail();
         // Queue release and a fresh press before yielding, while the old replicated snapshot may remain.
         QueueRmb(false); QueueRmb(true); yield return null;
-        yield return Until(() => ReadAvailability(serverNail) == "Reserved", "fresh press is serialized after cancellation");
+        yield return Until(() => ReadAvailability(serverNail) == "Reserved"
+            && ReadAvailability(clientNail) == "Reserved", "fresh press is serialized and replicated after cancellation");
+        Assert.That(IsCrowbarLoopPlaying(clientNail), Is.True, "A fresh accepted reservation restarts observer tension.");
         Assert.That(Read(clientAction, "IsCrowbarExtractionActiveOrPending"), Is.True);
         uint acceptedAttempt = Convert.ToUInt32(ReadField(clientAction, "activeCrowbarAttempt"));
         MethodInfo earlyCommit = actorActionType.GetMethod("RequestCrowbarExtractionCommitServerRpc", PrivateInstance);
@@ -643,6 +651,8 @@ public sealed class CrowbarStage4NetworkPlayModeTests
             "The owner remains active and receives a deferred retry instead of becoming stuck or losing the handle.");
         yield return Until(() => !host.SpawnManager.SpawnedObjects.ContainsKey(nailNetworkId)
             && !client.SpawnManager.SpawnedObjects.ContainsKey(nailNetworkId), "owner commit after server duration replicates despawn");
+        yield return Until(() => CountNamedAudioObjects("Crowbar Removal Pop Audio") == 2,
+            "one successful-removal pop reaches the host and remote client");
         Assert.That(Read(clientAction, "IsCrowbarExtractionActiveOrPending"), Is.False);
     }
 
@@ -826,6 +836,22 @@ public sealed class CrowbarStage4NetworkPlayModeTests
     private void QueueRmb(bool pressed)
     {
         QueueRmb(mouse, pressed);
+    }
+
+    private static bool IsCrowbarLoopPlaying(Component nail)
+    {
+        Transform emitter = nail != null ? nail.transform.Find("Crowbar Extraction Audio") : null;
+        AudioSource source = emitter != null ? emitter.GetComponent<AudioSource>() : null;
+        return source != null && source.isPlaying;
+    }
+
+    private static int CountNamedAudioObjects(string objectName)
+    {
+        AudioSource[] sources = Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None);
+        int count = 0;
+        foreach (AudioSource source in sources)
+            if (source != null && source.gameObject.name == objectName) count++;
+        return count;
     }
 
     private void QueueRmb(Mouse device, bool pressed)

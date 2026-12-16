@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cdbe064fdc644fdbb6d05bcb6c7e698d, type: 3}
+  m_Name: WoodenLogCarryAudio
+  m_EditorClassIdentifier: Assembly-CSharp::CarryAudioProfile
+  pickupClip: {fileID: 8300000, guid: f47524869b4c3fc40a1012348ea5ef36, type: 3}
+  impactClip: {fileID: 8300000, guid: ce51421100e789143ba9be7c4997ebdc, type: 3}
+  placementClip: {fileID: 0}
+  surfaceResolver: {fileID: 11400000, guid: c53fe5c8ff6c3b546a02cbd46553510d, type: 2}
+  woodImpactClip: {fileID: 8300000, guid: 4bd2bafac82cb4c4699e7e8ce77701f2, type: 3}
+  soilImpactClip: {fileID: 8300000, guid: 58865c86d2297f647be882337eb0f72f, type: 3}
+  stoneImpactClip: {fileID: 8300000, guid: e4a4b39a8fa44434d93e8d5a6226e1de, type: 3}
+  pickupGain: 0.6
+  impactMinGain: 0.25
+  impactMaxGain: 0.9
+  placementGain: 0.25
+  impactMinSpeed: 0.7
+  impactFullSpeed: 5
+  minDistance: 1
+  maxDistance: 12

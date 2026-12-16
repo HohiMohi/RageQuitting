@@ -71,6 +71,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         _rigidbody.isKinematic = false;
         _rigidbody.linearVelocity = Vector3.zero;
         _rigidbody.angularVelocity = Vector3.zero;
+        PlayCarryAudioPlacement(position);
         return true;
     }
 
@@ -131,6 +132,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         CompleteSinglePlacementClientRpc(position, rotation);
         ConfirmSinglePlacementReleaseClientRpc(CreateTargetClientRpcParams(holderClientId));
         Physics.SyncTransforms();
+        PlayCarryAudioPlacement(position);
         return true;
     }
     public bool CanBeDestroyed => baseResourceSO != null
@@ -157,6 +159,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
     public void ForceReleaseForEnvironmentalRemoval()
     {
         if (IsNetworkSessionActive() && !IsServer) return;
+        CancelCarryAudioImpact();
         ForceReleaseCurrentHolder();
         ForceReleaseExternalCarryActor();
     }
@@ -165,6 +168,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
     private Rigidbody _rigidbody;
     private SharedCarryPhysicsBody _sharedCarryPhysicsBody;
     private SharedCarryCollisionController _sharedCarryCollisionController;
+    private CarryAudioEmitter carryAudioEmitter;
     private SingleCarryContactIsolation singleCarryContactIsolation;
     private bool securedForTransportLocal;
     private Collider[] cachedTransportColliders;
@@ -247,6 +251,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         }
 
         playerInteraction.PickUpObject(gameObject, this);
+        PlayCarryAudioPickup();
         SetPickedUpState(true);
     }
     public void DroppedDown()
@@ -268,7 +273,10 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
             return;
         }
 
+        bool wasHeld = isPickedUp;
         SetPickedUpState(false);
+        if (wasHeld && GetCurrentHolderCount() <= 1 && externalCarryActor == null)
+            ArmCarryAudioImpact();
         ClearLocalSharedCarryState();
     }
 
@@ -294,6 +302,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         _rigidbody = GetComponent<Rigidbody>();
         _sharedCarryPhysicsBody = GetComponent<SharedCarryPhysicsBody>();
         _sharedCarryCollisionController = GetComponent<SharedCarryCollisionController>();
+        TryGetComponent(out carryAudioEmitter);
         singleCarryContactIsolation = new SingleCarryContactIsolation(transform);
         cachedTransportColliders = GetComponentsInChildren<Collider>(true);
         if (_sharedCarryCollisionController == null)
@@ -343,6 +352,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         securedForTransportNetwork.OnValueChanged -= SecuredForTransportNetwork_OnValueChanged;
         singleCarryContactIsolationNetwork.OnValueChanged -= SingleCarryContactIsolationNetwork_OnValueChanged;
         singleCarryContactIsolation?.Restore();
+        CancelCarryAudioImpact();
     }
 
     // Update is called once per frame
@@ -373,6 +383,22 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         EquippableItemType toolType = equippableItemSO != null ? equippableItemSO.itemType : EquippableItemType.None;
         float damageAmount = equippableItemSO != null ? equippableItemSO.ResourceDamage : damage;
         RequestOrApplyDamage(toolType, damageAmount);
+    }
+
+    internal void DamageReceivedFromPilot(EquippableItemSO item, float damage, PlayerActionController actor,
+        Vector3 contactPosition)
+    {
+        EquippableItemType toolType = item != null ? item.itemType : EquippableItemType.None;
+        float damageAmount = item != null ? item.ResourceDamage : damage;
+        if (IsNetworkSessionActive())
+        {
+            if (IsServer)
+                ApplyDamageServer(toolType, damageAmount, actor, contactPosition);
+            else
+                RequestDamageServerRpc((int)toolType, damageAmount, true, contactPosition);
+            return;
+        }
+        ApplyDamageLocal(toolType, damageAmount, actor, contactPosition);
     }
 
     public void DamageReceived(float damage)
@@ -434,7 +460,10 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
             NetworkObject.ChangeOwnership(NetworkManager.ServerClientId);
         }
 
+        bool firstExternalHolder = GetCurrentHolderCount() == 0;
         SetPickedUpState(true);
+        if (firstExternalHolder) PlayCarryAudioPickup();
+        else CancelCarryAudioImpact();
         if (IsNetworkSessionActive())
         {
             SetPickedUpStateClientRpc(true);
@@ -458,6 +487,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
 
             transform.SetPositionAndRotation(dropPosition, dropRotation);
             SetPickedUpState(false);
+            ArmCarryAudioImpact();
 
             if (IsNetworkSessionActive())
             {
@@ -476,6 +506,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         carryActor.ForceRelease(gameObject);
         transform.SetPositionAndRotation(dropPosition, dropRotation);
         SetPickedUpState(false);
+        ArmCarryAudioImpact();
 
         if (IsNetworkSessionActive())
         {
@@ -526,6 +557,21 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
 
         ApplyDamageLocal(toolType, damage);
         return true;
+    }
+
+    internal bool TryDamageFromNpcWithOutcome(EquippableItemType toolType, float damage, out bool destroyed)
+    {
+        destroyed = false;
+        if (!float.IsFinite(damage) || damage <= 0f || !CanBeDestroyedWith(toolType)) return false;
+        if (IsNetworkSessionActive() && !IsServer) return false;
+
+        float current = IsNetworkSessionActive()
+            ? (resourceDurabilityNetwork.Value > 0f ? resourceDurabilityNetwork.Value : GetMaxResourceDurability())
+            : resourceDurability;
+        if (!float.IsFinite(current) || current <= 0f) return false;
+        return IsNetworkSessionActive()
+            ? ApplyDamageServer(toolType, damage, out destroyed)
+            : ApplyDamageLocal(toolType, damage, out destroyed);
     }
 
     private void UpdatePickedUpProperties()
@@ -627,6 +673,26 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         return NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsSpawned;
     }
 
+    private void PlayCarryAudioPickup()
+    {
+        if (carryAudioEmitter != null) carryAudioEmitter.PlayPickup();
+    }
+
+    private void PlayCarryAudioPlacement(Vector3 position)
+    {
+        if (carryAudioEmitter != null) carryAudioEmitter.PlayPlacement(position);
+    }
+
+    private void ArmCarryAudioImpact()
+    {
+        if (carryAudioEmitter != null) carryAudioEmitter.ArmImpact();
+    }
+
+    private void CancelCarryAudioImpact()
+    {
+        if (carryAudioEmitter != null) carryAudioEmitter.CancelPendingImpact();
+    }
+
     private void SetPickedUpState(bool pickedUp)
     {
         isPickedUp = pickedUp;
@@ -664,6 +730,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
 
     protected void OnDisable()
     {
+        CancelCarryAudioImpact();
         singleCarryContactIsolation?.Restore();
     }
 
@@ -692,39 +759,76 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         ApplyDamageLocal(toolType, damage);
     }
 
-    private void ApplyDamageServer(EquippableItemType toolType, float damage)
+    private void ApplyDamageServer(EquippableItemType toolType, float damage,
+        PlayerActionController progressActor = null, Vector3 contactPosition = default)
     {
+        ApplyDamageServer(toolType, damage, out _, progressActor, contactPosition);
+    }
+
+    private bool ApplyDamageServer(EquippableItemType toolType, float damage, out bool destroyed,
+        PlayerActionController progressActor = null, Vector3 contactPosition = default)
+    {
+        destroyed = false;
         if (!TryGetDestructionRecipe(toolType, out BaseResourceDestructionRecipe recipe))
         {
             NotifyEquippableItemNeeded();
-            return;
+            return false;
         }
 
         float currentDurability = resourceDurabilityNetwork.Value > 0f ? resourceDurabilityNetwork.Value : GetMaxResourceDurability();
         float newDurability = Mathf.Max(0f, currentDurability - Mathf.Max(0f, damage));
+        bool changed = newDurability < currentDurability;
+        Vector3 accentPosition = default;
+        ActionImpactSurfaceType progressSurface = ActionImpactSurfaceType.Default;
+        bool emitPilotProgress = newDurability < currentDurability
+            && TryGetPilotProgressSurface(toolType, out progressSurface)
+            && TryResolvePilotProgressContext(progressActor, toolType, contactPosition, out accentPosition);
         resourceDurabilityNetwork.Value = newDurability;
+
+        if (emitPilotProgress)
+            progressActor.EmitPilotProgressAccentServer(toolType, progressSurface, accentPosition);
 
         if (newDurability <= 0f)
         {
             BaseResourceSpawnUtility.SpawnProducts(recipe, transform.position, transform.rotation);
             DespawnOrDestroy();
+            destroyed = changed;
         }
+        return changed;
     }
 
-    private void ApplyDamageLocal(EquippableItemType toolType, float damage)
+    private void ApplyDamageLocal(EquippableItemType toolType, float damage,
+        PlayerActionController progressActor = null, Vector3 contactPosition = default)
     {
+        ApplyDamageLocal(toolType, damage, out _, progressActor, contactPosition);
+    }
+
+    private bool ApplyDamageLocal(EquippableItemType toolType, float damage, out bool destroyed,
+        PlayerActionController progressActor = null, Vector3 contactPosition = default)
+    {
+        destroyed = false;
         if (!TryGetDestructionRecipe(toolType, out BaseResourceDestructionRecipe recipe))
         {
             NotifyEquippableItemNeeded();
-            return;
+            return false;
         }
 
-        SetLocalDurability(Mathf.Max(0f, resourceDurability - Mathf.Max(0f, damage)), true);
+        float durabilityBefore = resourceDurability;
+        float newDurability = Mathf.Max(0f, durabilityBefore - Mathf.Max(0f, damage));
+        bool changed = newDurability < durabilityBefore;
+        SetLocalDurability(newDurability, true);
+        if (toolType == EquippableItemType.Pickaxe && resourceDurability < durabilityBefore
+            && TryGetPilotProgressSurface(toolType, out ActionImpactSurfaceType progressSurface)
+            && TryResolveLocalPilotProgressContext(progressActor, toolType, contactPosition,
+                out Vector3 accentPosition))
+            progressActor.EmitPilotProgressAccentOffline(toolType, progressSurface, accentPosition);
         if (resourceDurability <= 0f)
         {
             BaseResourceSpawnUtility.SpawnProducts(recipe, transform.position, transform.rotation);
             DespawnOrDestroy();
+            destroyed = changed;
         }
+        return changed;
     }
 
     private bool TryGetDestructionRecipe(EquippableItemType toolType, out BaseResourceDestructionRecipe matchingRecipe)
@@ -835,6 +939,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
             RejectPickupClientRpc(SharedCarryPickupFailureReason.NoAvailableAnchor, CreateTargetClientRpcParams(ownerClientId));
             return false;
         }
+        bool firstHolder = GetCurrentHolderCount() == 0;
         holderClientIds.Add(ownerClientId);
         HeldResourceByClientId[ownerClientId] = this;
         holderAttachPointIndices[ownerClientId] = attachPointIndex;
@@ -863,6 +968,8 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         }
 
         SetPickedUpState(true);
+        if (firstHolder) PlayCarryAudioPickup();
+        else CancelCarryAudioImpact();
         if (ShouldUseServerDrivenCarry())
         {
             if (playerNetworkObject.TryGetComponent(out PlayerInteractionNew serverPlayerInteraction))
@@ -932,6 +1039,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         }
 
         SetPickedUpState(false);
+        ArmCarryAudioImpact();
         CompleteDropClientRpc(dropPosition, dropRotation);
         if (!notifyReleasedHolder)
         {
@@ -1250,7 +1358,8 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
     }
 
     [ServerRpc(RequireOwnership = false)]
-    private void RequestDamageServerRpc(int toolType, float damage, ServerRpcParams serverRpcParams = default)
+    private void RequestDamageServerRpc(int toolType, float damage, bool requestPilotProgress = false,
+        Vector3 contactPosition = default, ServerRpcParams serverRpcParams = default)
     {
         ulong senderClientId = serverRpcParams.Receive.SenderClientId;
         if (PlayerTemporaryStatusController.IsWorldActionBlockedForClient(NetworkManager, senderClientId)
@@ -1260,7 +1369,57 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
             || inventory.GetSelectedItemForServerValidation() == null
             || inventory.GetSelectedItemForServerValidation().itemType != (EquippableItemType)toolType)
             return;
-        ApplyDamageServer((EquippableItemType)toolType, damage);
+        PlayerActionController progressActor = null;
+        if (requestPilotProgress && TryGetPilotProgressSurface((EquippableItemType)toolType, out _)
+            && sender.PlayerObject.TryGetComponent(out PlayerActionController candidate))
+            progressActor = candidate;
+        ApplyDamageServer((EquippableItemType)toolType, damage, progressActor, contactPosition);
+    }
+
+    private bool TryResolvePilotProgressContext(PlayerActionController actor, EquippableItemType toolType,
+        Vector3 contactPosition, out Vector3 accentPosition)
+    {
+        accentPosition = default;
+        if (actor == null || !actor.IsSpawned || actor.NetworkObject == null
+            || !TryGetPilotProgressSurface(toolType, out _))
+            return false;
+        if (!actor.TryGetComponent(out PlayerInventory inventory)) return false;
+        EquippableItemSO equipped = inventory.GetSelectedItemForServerValidation();
+        if (equipped == null || equipped.itemType != toolType || !actor.HasConfiguredPilotAudio(equipped)
+            || actor.NetworkManager == null || !actor.NetworkManager.IsServer) return false;
+        Bounds bounds = GetWorldColliderBounds();
+        bounds.Expand(1.5f);
+        accentPosition = IsFinite(contactPosition) && bounds.Contains(contactPosition)
+            ? contactPosition
+            : bounds.ClosestPoint(actor.transform.position);
+        float limit = Mathf.Min(12f, equipped.actionRange + 2f);
+        return bounds.SqrDistance(actor.transform.position) <= limit * limit;
+    }
+
+    private bool TryResolveLocalPilotProgressContext(PlayerActionController actor, EquippableItemType toolType,
+        Vector3 contactPosition, out Vector3 accentPosition)
+    {
+        accentPosition = default;
+        if (actor == null || !TryGetPilotProgressSurface(toolType, out _)
+            || !actor.TryGetComponent(out PlayerInventory inventory)) return false;
+        EquippableItemSO equipped = inventory.GetCurrentSelectedItem();
+        if (equipped == null || equipped.itemType != toolType || !actor.HasConfiguredPilotAudio(equipped)) return false;
+        Bounds bounds = GetWorldColliderBounds();
+        bounds.Expand(1.5f);
+        accentPosition = IsFinite(contactPosition) && bounds.Contains(contactPosition)
+            ? contactPosition
+            : bounds.ClosestPoint(actor.transform.position);
+        float limit = Mathf.Min(12f, equipped.actionRange + 2f);
+        return bounds.SqrDistance(actor.transform.position) <= limit * limit;
+    }
+
+    private bool TryGetPilotProgressSurface(EquippableItemType toolType,
+        out ActionImpactSurfaceType surface)
+    {
+        surface = baseResourceSO != null ? baseResourceSO.impactSurfaceType : ActionImpactSurfaceType.Default;
+        return toolType == EquippableItemType.Axe && surface == ActionImpactSurfaceType.Wood
+            || toolType == EquippableItemType.Pickaxe
+                && (surface == ActionImpactSurfaceType.Stone || surface == ActionImpactSurfaceType.Metal);
     }
 
     private ClientRpcParams CreateTargetClientRpcParams(ulong clientId)
@@ -1313,6 +1472,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         ForceReleaseCurrentHolder();
         ForceReleaseExternalCarryActor();
         SetPickedUpState(false);
+        CancelCarryAudioImpact();
         SetSecuredForTransport(true);
         return true;
     }
@@ -1327,6 +1487,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         transform.SetPositionAndRotation(worldPosition, worldRotation);
         SetSecuredForTransport(false);
         SetPickedUpState(false);
+        CancelCarryAudioImpact();
     }
 
     public bool TryGiveFromTransportTo(PlayerInteractionNew player)
@@ -1472,6 +1633,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         }
         ulong actorId = carryActor.ActorId;
 
+        bool firstHolder = GetCurrentHolderCount() == 0;
         npcHolderActorIds.Add(actorId);
         npcHolderActors[actorId] = carryActor;
         npcHolderAttachPointIndices[actorId] = attachPointIndex;
@@ -1479,6 +1641,8 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
         npcHolderAttachLocalPoints[actorId] = attachLocalPoint;
 
         SetPickedUpState(true);
+        if (firstHolder) PlayCarryAudioPickup();
+        else CancelCarryAudioImpact();
         if (ShouldUseServerDrivenCarry())
         {
             _sharedCarryCollisionController.SetHolderCollisionIgnored(GetCarryActorRoot(carryActor), true);
@@ -1921,6 +2085,7 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
     }
     private void SetupLocalSharedCarryPickup(PlayerInteractionNew playerInteraction)
     {
+        bool firstHolder = GetCurrentHolderCount() == 0;
         if (!holderClientIds.Contains(NoHolderClientId))
         {
             if (!TryPrepareLocalSharedCarryPlayerPickup(
@@ -1934,6 +2099,8 @@ public class BaseResourceNew : NetworkBehaviour, IInteractableNew, IPIckableNew,
             }
 
             holderClientIds.Add(NoHolderClientId);
+            if (firstHolder) PlayCarryAudioPickup();
+            else CancelCarryAudioImpact();
             holderAttachPointIndices[NoHolderClientId] = attachPointIndex;
             RefreshOccupiedAttachPointMask();
             holderAttachLocalPoints[NoHolderClientId] = attachLocalPoint;

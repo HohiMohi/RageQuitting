@@ -247,3 +247,4 @@ MonoBehaviour:
   ShowTopMostFoldoutHeaderGroup: 1
   splashPrefab: {fileID: 2639045251939125066, guid: 4f791711e420dd94c99f4eb1d9ccca24, type: 3}
   splashLifetime: 0.65
+  audioProfile: {fileID: 11400000, guid: 5ade2534470e78142905c347e0d60c15, type: 2}

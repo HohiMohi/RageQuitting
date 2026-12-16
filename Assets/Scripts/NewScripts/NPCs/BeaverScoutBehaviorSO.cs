@@ -200,6 +200,7 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
         private float nextResourceDestructionAttackTime;
         private float currentPatrolRadius;
         private BeaverScoutMudThrow mudballThrow;
+        private NPCAudioEmitter audioEmitter;
 
         public BeaverScoutController(NPCBrain brain, BeaverScoutBehaviorSO config) : base(brain)
         {
@@ -214,6 +215,7 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
             animationController = Brain.GetComponent<NPCAnimationController>();
             attackSequenceController = Brain.GetComponent<BeaverAttackSequenceController>();
             mudballThrow = Brain.GetComponent<BeaverScoutMudThrow>();
+            audioEmitter = Brain.GetComponent<NPCAudioEmitter>();
             if (Brain.Health != null)
             {
                 Brain.Health.OnDamaged += BrainHealth_OnDamaged;
@@ -775,6 +777,8 @@ public class BeaverScoutBehaviorSO : NPCBehaviorSO
             }
             noticeEndTime = Time.time + config.NoticePlayerLockDuration;
             state = ScoutState.NoticingPlayer;
+            if (audioEmitter == null) audioEmitter = Brain.GetComponent<NPCAudioEmitter>();
+            if (audioEmitter != null) audioEmitter.PlayConfirmedCue(NPCAudioCue.Notice);
 
             if (animationController == null)
             {

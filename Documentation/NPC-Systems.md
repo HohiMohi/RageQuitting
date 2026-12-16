@@ -331,6 +331,16 @@ Może wtedy zauważyć gracza, zabrać interesujący zasób albo rozpocząć nis
 zgodnie z profilami. Pusta strefa nie zatrzymuje NPC do czasu replenishmentu:
 po zakończeniu skanu odwiedzany jest kolejny cel sweepu.
 
+### Audio
+
+`NPC_Base` udostępnia `NPCAudioEmitter` i trzy źródła dźwięku 3D. Żeby udźwiękowić wariant NPC, przypisz mu `NPCAudioProfile`. Skaut korzysta z `BeaverScoutAudioProfile` i grupy `NPC` w `NPCMixer`. Ten sam profil zasila dźwięk pocisku w punkcie kolizji. Puste wpisy są ciche.
+
+Skaut odtwarza dźwięki zauważenia gracza, nieśmiertelnych obrażeń, kroków na lądzie, ataku, doskoku, potwierdzonego kontaktu oraz przygotowania, wypuszczenia i rozprysku błota. Anulowanie przygotowania ucisza ostrzeżenie. Profil wykorzystuje istniejące próbki kroków i ostrzeżenia.
+
+Po potwierdzonym uszkodzeniu drewna lub kłody skaut odtwarza trzask w punkcie kontaktu. Cios rozbijający surowiec odtwarza mocniejsze pęknięcie, które może wybrzmieć po zniknięciu obiektu. W profilu sterują nimi wpisy `ResourceHit` i `ResourceDestroy`.
+
+W Inspectorze profilu można zmienić klipy, ich `gain` i zakres liniowego tłumienia. Domyślne zakresy to 1–8 m dla kroków i 1,5–14 m dla pozostałych dźwięków. `footstepInterval` i `stepDistance` ustawiają tempo kroków, `stepProbeDistance` ustala zasięg sondy podłoża, a `stepGain` reguluje głośność. Defender jest gotowy do przypisania własnego profilu dzięki dziedziczeniu z `NPC_Base`. Koza ma osobny prefab.
+
 ## Beaver Defender
 
 `BeaverDefenderBehaviorSO` realizuje stany `Idle`, `FollowingScout`,

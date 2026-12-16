@@ -288,7 +288,9 @@ public partial class PlayerActionController
         NetworkObject targetObject = clientCrowbarNail.GetComponent<NetworkObject>();
         if (!IsOwnNetworkSessionActive())
         {
+            Vector3 nailPosition = clientCrowbarNail.transform.position;
             bool committed = clientCrowbarNail.TryCommitCrowbarExtraction(this, offlineCrowbarHandle);
+            if (committed) ToolSpecialActionAudio.PlayCrowbarRemovalPop(nailPosition);
             ClearLocalCrowbarAttempt();
         }
         else if (targetObject != null && targetObject.IsSpawned)
@@ -545,21 +547,21 @@ public partial class PlayerActionController
 
         MountingNail nail = serverCrowbarNail;
         MountingNailExtractionHandle handle = serverCrowbarHandle;
+        Vector3 nailPosition = nail.transform.position;
         bool committed = nail.TryCommitCrowbarExtraction(this, handle);
         if (!committed) nail.CancelCrowbarExtraction(this, handle);
         serverCrowbarNail = null;
         serverCrowbarHandle = default;
-        if (IsSpawned && NetworkManager != null && NetworkManager.IsListening
-            && (OwnerClientId == NetworkManager.ServerClientId || NetworkManager.ConnectedClients.ContainsKey(OwnerClientId)))
-            NotifyCrowbarExtractionCommittedClientRpc(attempt, committed, TargetOwnerClientRpcParams());
+        if (IsSpawned && NetworkManager != null && NetworkManager.IsListening)
+            NotifyCrowbarExtractionCommittedClientRpc(attempt, committed, nailPosition);
         ClearLocalCrowbarAttempt();
     }
 
     [ClientRpc]
-    private void NotifyCrowbarExtractionCommittedClientRpc(uint attempt, bool committed,
-        ClientRpcParams rpcParams = default)
+    private void NotifyCrowbarExtractionCommittedClientRpc(uint attempt, bool committed, Vector3 nailPosition)
     {
-        if (attempt != activeCrowbarAttempt) return;
+        if (committed) ToolSpecialActionAudio.PlayCrowbarRemovalPop(nailPosition);
+        if (!IsOwner || attempt != activeCrowbarAttempt) return;
         ClearLocalCrowbarAttempt();
     }
 

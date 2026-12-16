@@ -34,6 +34,7 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
     private NetworkObject dropperNetworkObject;
     private ulong ignoredDropperNetworkObjectId = NoNetworkObject;
     private float dropperAttributionExpiresAt;
+    private bool pendingDropContactCue;
     private float collisionGraceStartedAt = -1f;
     private Vector3 initialSpawnPosition;
     private Quaternion initialSpawnRotation;
@@ -94,6 +95,7 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        pendingDropContactCue = false;
         returningNetwork.OnValueChanged -= ReturningNetwork_OnValueChanged;
         tumbleweedCapturedNetwork.OnValueChanged -= TumbleweedCapturedChanged;
         RestoreDropperCollisions();
@@ -133,6 +135,7 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
             return;
         }
 
+        pendingDropContactCue = true;
         dropperNetworkObject = dropper;
         dropperAttributionExpiresAt = Time.time + (profile != null ? profile.DropperAttributionDuration : 3f);
         Vector3 forward = GetHorizontalForward(dropper != null ? dropper.transform.forward : transform.forward);
@@ -187,6 +190,7 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
             return;
         }
 
+        pendingDropContactCue = false;
         if (returnRoutine != null)
         {
             StopCoroutine(returnRoutine);
@@ -200,6 +204,7 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
     public void SetTumbleweedCaptured(bool captured, ulong weedId, int slot, double releaseAt)
     {
         if (!HasPhysicsAuthority()) return;
+        if (captured) pendingDropContactCue = false;
         if (IsSpawned && IsNetworkSessionActive())
         {
             tumbleweedCapturedNetwork.Value = captured;
@@ -234,6 +239,7 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
 
     private void ApplyTumbleweedCapturedState(bool captured)
     {
+        if (captured) pendingDropContactCue = false;
         if (body == null) return;
         if (captured)
         {
@@ -397,6 +403,7 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
 
     private void ApplyReturningState(bool returning)
     {
+        if (returning) pendingDropContactCue = false;
         RestoreDropperCollisions();
         cachedRenderers = GetComponentsInChildren<Renderer>(true);
         for (int i = 0; i < cachedRenderers.Length; i++)
@@ -845,6 +852,42 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
             return;
         }
 
+        if (pendingDropContactCue && !IsTumbleweedCaptured && collision.contactCount > 0)
+        {
+            float minimumSpeed = ToolInventoryAudioSettings.MinimumDropNormalSpeed;
+            ContactPoint bestContact = default;
+            float bestNormalSpeed = 0f;
+            bool foundQualifyingContact = false;
+            for (int i = 0; i < collision.contactCount; i++)
+            {
+                ContactPoint contact = collision.GetContact(i);
+                float normalSpeed = Mathf.Abs(Vector3.Dot(collision.relativeVelocity, contact.normal));
+                if (normalSpeed >= minimumSpeed && (!foundQualifyingContact || normalSpeed > bestNormalSpeed))
+                {
+                    bestNormalSpeed = normalSpeed;
+                    bestContact = contact;
+                    foundQualifyingContact = true;
+                }
+            }
+
+            if (foundQualifyingContact)
+            {
+                pendingDropContactCue = false;
+                try
+                {
+                    ActionImpactSurfaceType surface = ToolInventoryAudioSettings.ResolveDropSurface(
+                        collision.collider, bestContact.point);
+                    if (NetworkManager != null && NetworkManager.IsListening && IsSpawned)
+                        PlayDropContactCueClientRpc(bestContact.point, surface);
+                    else
+                        ToolInventoryAudioSettings.PlayDrop(bestContact.point, surface);
+                }
+                catch (System.Exception exception)
+                {
+                    Debug.LogException(exception, this);
+                }
+            }
+        }
         float speed = collision.relativeVelocity.magnitude;
         float threshold = profile != null ? profile.ImpactDamageSpeedThreshold : 6f;
         if (speed <= threshold)
@@ -882,6 +925,19 @@ public sealed class EquippableWorldPhysics : NetworkBehaviour
         else if (npcHealth != null && !npcHealth.IsDead)
         {
             npcHealth.DamageReceived(damage, attacker);
+        }
+    }
+
+    [ClientRpc]
+    private void PlayDropContactCueClientRpc(Vector3 point, ActionImpactSurfaceType surface)
+    {
+        try
+        {
+            ToolInventoryAudioSettings.PlayDrop(point, surface);
+        }
+        catch (System.Exception exception)
+        {
+            Debug.LogException(exception, this);
         }
     }
 

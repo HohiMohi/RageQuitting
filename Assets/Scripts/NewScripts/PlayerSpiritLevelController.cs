@@ -19,6 +19,7 @@ public sealed class PlayerSpiritLevelController : NetworkBehaviour
     private int localMeasuredComponentId = -1;
     private int localMeasuredPointId = -1;
     private sbyte localMeasuredViewSign = 1;
+    private Vector3? lastAcceptedMeasurementPosition;
 
     public bool IsMeasuring => MeasuredComponentId >= 0 && MeasuredPointIdValue >= 0;
     public SpiritLevelMeasurementAxis MeasuredAxis =>
@@ -64,7 +65,7 @@ public sealed class PlayerSpiritLevelController : NetworkBehaviour
     {
         if (IsNetworkActive && IsServer && IsMeasuring && !CanContinueServerMeasurement())
         {
-            ClearServerMeasurement();
+            ClearServerMeasurement(playLiftCue: true);
         }
 
         if (HasLocalControl() && IsMeasuring && !CanContinueLocalMeasurement())
@@ -105,9 +106,7 @@ public sealed class PlayerSpiritLevelController : NetworkBehaviour
         }
         else
         {
-            localMeasuredComponentId = componentId;
-            localMeasuredPointId = point.PointId;
-            localMeasuredViewSign = viewSign;
+            ApplyAcceptedMeasurement(componentId, point.PointId, viewSign, point.MeasurementPose.position);
         }
     }
 
@@ -144,55 +143,113 @@ public sealed class PlayerSpiritLevelController : NetworkBehaviour
             return;
         }
 
-        measuredComponentIdNetwork.Value = componentId;
-        measuredPointIdNetwork.Value = pointId;
-        measuredViewSignNetwork.Value = ValidateViewSign(point, requestedViewSign);
+        ApplyAcceptedMeasurement(componentId, pointId, ValidateViewSign(point, requestedViewSign),
+            point.MeasurementPose.position);
     }
 
     [ServerRpc]
     private void StopMeasurementServerRpc(ServerRpcParams rpcParams = default)
     {
-        if (rpcParams.Receive.SenderClientId == OwnerClientId) ClearServerMeasurement();
+        if (rpcParams.Receive.SenderClientId == OwnerClientId) ClearServerMeasurement(playLiftCue: true);
     }
 
     public override void OnNetworkDespawn()
     {
-        if (IsServer) ClearServerMeasurement();
+        if (IsServer) ClearServerMeasurement(playLiftCue: false);
         ClearVisualPresentation();
     }
 
     private void RequestStopMeasurement()
     {
         if (IsNetworkActive) StopMeasurementServerRpc();
-        else
-        {
-            localMeasuredComponentId = -1;
-            localMeasuredPointId = -1;
-            localMeasuredViewSign = 1;
-        }
+        else ClearLocalMeasurement();
     }
 
     internal void CancelForConcreteTrap()
     {
         if (IsNetworkActive)
         {
-            if (IsServer) ClearServerMeasurement();
+            if (IsServer) ClearServerMeasurement(playLiftCue: true);
             else if (IsOwner) StopMeasurementServerRpc();
         }
-        else
-        {
-            localMeasuredComponentId = -1;
-            localMeasuredPointId = -1;
-            localMeasuredViewSign = 1;
-        }
+        else ClearLocalMeasurement();
         ClearVisualPresentation();
     }
 
-    private void ClearServerMeasurement()
+    private void ApplyAcceptedMeasurement(int componentId, int pointId, sbyte viewSign, Vector3 acceptedPosition)
     {
+        bool wasMeasuring = IsMeasuring;
+        bool changedPoint = !wasMeasuring || MeasuredComponentId != componentId || MeasuredPointIdValue != pointId;
+        Vector3 previousPosition = wasMeasuring ? GetCurrentOrLastMeasurementPosition() : default;
+
+        if (IsNetworkActive && IsServer)
+        {
+            measuredComponentIdNetwork.Value = componentId;
+            measuredPointIdNetwork.Value = pointId;
+            measuredViewSignNetwork.Value = viewSign;
+        }
+        else
+        {
+            localMeasuredComponentId = componentId;
+            localMeasuredPointId = pointId;
+            localMeasuredViewSign = viewSign;
+        }
+
+        lastAcceptedMeasurementPosition = acceptedPosition;
+        if (changedPoint)
+            PublishMeasurementAudio(wasMeasuring, previousPosition, true, acceptedPosition);
+    }
+
+    private void ClearServerMeasurement(bool playLiftCue)
+    {
+        bool wasMeasuring = IsMeasuring;
+        Vector3 releasePosition = wasMeasuring && playLiftCue ? GetCurrentOrLastMeasurementPosition() : default;
         measuredComponentIdNetwork.Value = -1;
         measuredPointIdNetwork.Value = -1;
         measuredViewSignNetwork.Value = 1;
+        lastAcceptedMeasurementPosition = null;
+        if (wasMeasuring && playLiftCue) PublishMeasurementAudio(true, releasePosition, false, default);
+    }
+
+    private void ClearLocalMeasurement()
+    {
+        bool wasMeasuring = localMeasuredComponentId >= 0 && localMeasuredPointId >= 0;
+        Vector3 releasePosition = wasMeasuring ? GetCurrentOrLastMeasurementPosition() : default;
+        localMeasuredComponentId = -1;
+        localMeasuredPointId = -1;
+        localMeasuredViewSign = 1;
+        lastAcceptedMeasurementPosition = null;
+        if (wasMeasuring) PublishMeasurementAudio(true, releasePosition, false, default);
+    }
+
+    private Vector3 GetCurrentOrLastMeasurementPosition()
+    {
+        if (IsMeasuring && TryResolvePoint(MeasuredComponentId, MeasuredPointIdValue, out SpiritLevelMeasurementPoint point))
+            return point.MeasurementPose.position;
+        return lastAcceptedMeasurementPosition ?? transform.position;
+    }
+
+    private void PublishMeasurementAudio(bool liftPrevious, Vector3 previousPosition, bool placeNext, Vector3 nextPosition)
+    {
+        if (!liftPrevious && !placeNext) return;
+        if (IsNetworkActive)
+        {
+            if (IsServer) PlayMeasurementAudioClientRpc(liftPrevious, previousPosition, placeNext, nextPosition);
+            return;
+        }
+        PlayMeasurementAudio(liftPrevious, previousPosition, placeNext, nextPosition);
+    }
+
+    [ClientRpc]
+    private void PlayMeasurementAudioClientRpc(bool liftPrevious, Vector3 previousPosition, bool placeNext, Vector3 nextPosition)
+    {
+        PlayMeasurementAudio(liftPrevious, previousPosition, placeNext, nextPosition);
+    }
+
+    private static void PlayMeasurementAudio(bool liftPrevious, Vector3 previousPosition, bool placeNext, Vector3 nextPosition)
+    {
+        if (liftPrevious) ToolSpecialActionAudio.PlaySpiritLevelLift(previousPosition);
+        if (placeNext) ToolSpecialActionAudio.PlaySpiritLevelPlace(nextPosition);
     }
 
     private bool CanContinueLocalMeasurement()

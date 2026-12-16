@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 93b03f938e63ce8419d63765638a6470, type: 3}
+  m_Name: ToolSpecialActionAudioSettings
+  m_EditorClassIdentifier: Assembly-CSharp::ToolSpecialActionAudioSettings
+  toolsMixerGroup: {fileID: -4289311309342168394, guid: 7098c9448b43bc843994de33b01ee69e, type: 2}
+  crowbarTensionLoop: {fileID: 8300000, guid: 2422a81ac236d6d4e8a848d2f3c55bae, type: 3}
+  crowbarRemovalPop: {fileID: 8300000, guid: d0b892cb1cc53f54c838358670c38d91, type: 3}
+  ropeThrow: {fileID: 8300000, guid: 61e2f69374d436a46887843d3050bac3, type: 3}
+  ropeLatch: {fileID: 8300000, guid: 226856a90db5e8f4da122bc7d436d603, type: 3}
+  ropeReelLoop: {fileID: 8300000, guid: 869cfa468c9ace447ab40a9ad875d08f, type: 3}
+  ropeUnclip: {fileID: 8300000, guid: c11242aa2d9a24c4ab01e962e265684f, type: 3}
+  spiritLevelPlace: {fileID: 8300000, guid: 85fb3bc8728171c4fb78d7b0dca36fe3, type: 3}
+  spiritLevelLift: {fileID: 8300000, guid: f5a45d43d4e845f4aba76334446fa49c, type: 3}
+  crowbarTensionGain: 0.72
+  crowbarRemovalGain: 1
+  ropeThrowGain: 0.6
+  ropeLatchGain: 0.9
+  ropeReelGain: 0.65
+  ropeUnclipGain: 0.9
+  spiritLevelPlaceGain: 0.95
+  spiritLevelLiftGain: 0.95
+  minimumDistance: 1
+  maximumDistance: 12

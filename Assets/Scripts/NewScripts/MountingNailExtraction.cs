@@ -101,6 +101,7 @@ public sealed partial class MountingNail
     private NetworkObject extractionExecutorNetworkObject;
     private NetworkManager extractionNetworkManager;
     private bool extractionCommitting;
+    private AudioSource crowbarExtractionAudioSource;
 
     /// <summary>True when an eligible nail has no current reservation.</summary>
     public bool IsCrowbarExtractionAvailable => GetExtractionSnapshot().Active == false && IsExtractionTargetEligible();
@@ -320,7 +321,25 @@ public sealed partial class MountingNail
         extractionExecutor = null;
         extractionExecutorNetworkObject = null;
         extractionNetworkManager = null;
+        ToolSpecialActionAudio.StopCrowbarTension(this);
     }
+
+    internal AudioSource GetCrowbarExtractionAudioSource()
+    {
+        if (crowbarExtractionAudioSource != null) return crowbarExtractionAudioSource;
+        Transform child = transform.Find("Crowbar Extraction Audio");
+        if (child == null)
+        {
+            GameObject emitter = new("Crowbar Extraction Audio");
+            child = emitter.transform;
+            child.SetParent(transform, false);
+        }
+        crowbarExtractionAudioSource = child.GetComponent<AudioSource>();
+        if (crowbarExtractionAudioSource == null) crowbarExtractionAudioSource = child.gameObject.AddComponent<AudioSource>();
+        return crowbarExtractionAudioSource;
+    }
+
+    internal AudioSource CrowbarExtractionAudioSource => crowbarExtractionAudioSource;
 
     private MountingNailExtractionSnapshot GetExtractionSnapshot()
         => IsSpawned ? extractionSnapshot.Value : offlineExtractionSnapshot;
@@ -333,6 +352,19 @@ public sealed partial class MountingNail
             return;
         }
         offlineExtractionSnapshot = snapshot;
+        ApplyCrowbarExtractionAudio(snapshot);
+    }
+
+    private void ApplyCrowbarExtractionAudio(MountingNailExtractionSnapshot snapshot)
+    {
+        if (snapshot.Active) ToolSpecialActionAudio.StartCrowbarTension(this);
+        else ToolSpecialActionAudio.StopCrowbarTension(this);
+    }
+
+    private void OnReplicatedExtractionSnapshotChanged(MountingNailExtractionSnapshot previous,
+        MountingNailExtractionSnapshot current)
+    {
+        ApplyCrowbarExtractionAudio(current);
     }
 
     private bool HasExtractionAttachment() => isActiveAndEnabled && gameObject.activeInHierarchy

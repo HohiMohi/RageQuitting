@@ -611,7 +611,7 @@ try {
             $steps += New-HarnessStep -Name 'playmode-tests' -Status $playStatus -Message 'PlayMode tests require all existing validation prerequisites.'
         }
         else {
-            $playArguments = @('-TimeoutSeconds', 300)
+            $playArguments = @('-TimeoutSeconds', 420)
             if (-not [string]::IsNullOrWhiteSpace($PlayModeFilter)) { $playArguments += @('-Filter', $PlayModeFilter) }
             $steps += Invoke-PreflightUnityCheck -StepName 'playmode-tests' -ScriptPath (Join-Path $scriptDirectory 'Invoke-UnityPlayModeTests.ps1') -ChildArtifactDirectory (Join-Path $artifactDirectory 'playmode-tests') -ExtraArguments $playArguments
         }

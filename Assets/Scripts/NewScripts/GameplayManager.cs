@@ -194,6 +194,95 @@ public class GameplayManager : MonoBehaviour
 
     public static GameplayManager Instance { get; private set; }
 
+    internal static BridgeComponentNetworkState CaptureToolActionProgressState(BridgeComponent component)
+    {
+        var state = new BridgeComponentNetworkState(component != null ? component.ComponentID : -1);
+        if (component == null) return state;
+        if (component.ConstructionSite != null)
+            component.ConstructionSite.PopulateNetworkState(ref state);
+        state.currentAssemblingProgress = component.GetAssemblingProgressNormalized()
+            * component.GetAssemblingProgressNeeded();
+        state.isAssembled = component.IsAssembled;
+        return state;
+    }
+
+    internal static bool HasToolActionProgressed(BridgeComponent component, EquippableItemType toolType,
+        BridgeComponentNetworkState before, BridgeComponentNetworkState after)
+    {
+        if (component == null) return false;
+        if (toolType == EquippableItemType.Pickaxe)
+            return component.ConstructionSite != null
+                && before.constructionStage == (int)BridgeConstructionStage.ConcretePouring
+                && Mathf.RoundToInt(before.constructionAnchor1) == (int)FoundationConcreteFailureState.HardenedFailure
+                && Increased(before.constructionAnchor2, after.constructionAnchor2);
+        if (toolType == EquippableItemType.Shovel)
+        {
+            bool wasLoosening = before.constructionStage == (int)BridgeConstructionStage.Digging
+                && before.constructionValueB == (int)FoundationDiggingSubstage.Loosening;
+            bool enteredSoilRemoval = wasLoosening
+                && after.constructionStage == (int)BridgeConstructionStage.Digging
+                && after.constructionValueB == (int)FoundationDiggingSubstage.SoilRemoval;
+            return before.constructionStage == (int)BridgeConstructionStage.Digging
+                && (Increased(before.constructionProgress, after.constructionProgress) || enteredSoilRemoval);
+        }
+        if (toolType != EquippableItemType.Wrench) return false;
+        if (Increased(before.currentAssemblingProgress, after.currentAssemblingProgress)
+            || Increased(before.constructionProgress, after.constructionProgress)
+            || Increased(before.constructionAnchor0, after.constructionAnchor0)
+            || Increased(before.constructionAnchor1, after.constructionAnchor1)
+            || Increased(before.constructionAnchor2, after.constructionAnchor2)
+            || Increased(before.constructionAnchor3, after.constructionAnchor3)) return true;
+        return component.ConstructionSite is BridgeCrossBeamConstructionSite
+            && before.constructionStage == (int)BridgeConstructionStage.Clamping
+            && (Increased(before.constructionAux0, after.constructionAux0)
+                || Increased(before.constructionAux1, after.constructionAux1));
+    }
+
+    private static bool Increased(float before, float after) =>
+        !float.IsNaN(before) && !float.IsInfinity(before)
+        && !float.IsNaN(after) && !float.IsInfinity(after)
+        && after > before;
+
+    private static Vector3 ResolveToolWorkContactPosition(BridgeComponent component, int workPointId,
+        Vector3 actorPosition)
+    {
+        BridgeConstructionSite site = component != null ? component.ConstructionSite : null;
+        MonoBehaviour target = site != null ? site.GetWorkValidationTarget(workPointId) : null;
+        if (target == null) target = component;
+        if (target == null) return actorPosition;
+        Collider[] colliders = target.GetComponentsInChildren<Collider>(true);
+        float nearestSqr = float.PositiveInfinity;
+        Vector3 point = target.transform.position;
+        for (int i = 0; i < colliders.Length; i++)
+        {
+            Collider collider = colliders[i];
+            if (collider == null || !collider.enabled || !collider.gameObject.activeInHierarchy) continue;
+            Bounds bounds = collider.bounds;
+            if (bounds.size.sqrMagnitude <= 0.000001f) continue;
+            Vector3 candidate = bounds.ClosestPoint(actorPosition);
+            float distanceSqr = (candidate - actorPosition).sqrMagnitude;
+            if (distanceSqr >= nearestSqr) continue;
+            nearestSqr = distanceSqr;
+            point = candidate;
+        }
+        return point;
+    }
+
+    private static ActionImpactSurfaceType GetToolProgressSurface(EquippableItemType toolType) => toolType switch
+    {
+        EquippableItemType.Pickaxe => ActionImpactSurfaceType.Stone,
+        EquippableItemType.Shovel => ActionImpactSurfaceType.Soil,
+        EquippableItemType.Wrench => ActionImpactSurfaceType.Metal,
+        _ => ActionImpactSurfaceType.Default
+    };
+
+    private void EmitToolProgressAccentForClient(ulong clientId, EquippableItemType toolType, Vector3 position)
+    {
+        if (!NetworkManager.Singleton.ConnectedClients.TryGetValue(clientId, out NetworkClient client)
+            || client.PlayerObject == null || !client.PlayerObject.TryGetComponent(out PlayerActionController actor)) return;
+        actor.EmitPilotProgressAccentServer(toolType, GetToolProgressSurface(toolType), position);
+    }
+
     [SerializeField] private Bridge bridge;
     [SerializeField] private BridgeComponentData[] bridgeComponentDataArray;
     [SerializeField] private BridgeBuildingStage[] bridgeBuildingStages;
@@ -1301,17 +1390,25 @@ public class GameplayManager : MonoBehaviour
             return;
         }
 
-        if (!TryGetStateIndex(componentID, out int stateIndex) ||
-            !bridgeComponent.ConstructionSite.TryApplyToolWork(
-                selectedTool.itemType,
-                selectedTool.ConstructionWorkPower,
-                workPointId,
-                senderClientId))
-        {
-            return;
-        }
+        if (!TryGetStateIndex(componentID, out int stateIndex)) return;
+        bool trackProgress = selectedTool.itemType == EquippableItemType.Pickaxe
+            || selectedTool.itemType == EquippableItemType.Shovel
+            || selectedTool.itemType == EquippableItemType.Wrench;
+        BridgeComponentNetworkState progressBefore = trackProgress
+            ? CaptureToolActionProgressState(bridgeComponent) : default;
+        Vector3 actorPosition = NetworkManager.Singleton.ConnectedClients.TryGetValue(senderClientId,
+            out NetworkClient client) && client.PlayerObject != null
+            ? client.PlayerObject.transform.position : bridgeComponent.transform.position;
+        Vector3 contactPosition = trackProgress
+            ? ResolveToolWorkContactPosition(bridgeComponent, workPointId, actorPosition)
+            : Vector3.zero;
+        if (!bridgeComponent.ConstructionSite.TryApplyToolWork(
+                selectedTool.itemType, selectedTool.ConstructionWorkPower, workPointId, senderClientId)) return;
 
         ApplyConstructionWorkState(bridgeComponent, stateIndex);
+        if (trackProgress && HasToolActionProgressed(bridgeComponent, selectedTool.itemType, progressBefore,
+                CaptureToolActionProgressState(bridgeComponent)))
+            EmitToolProgressAccentForClient(senderClientId, selectedTool.itemType, contactPosition);
     }
 
     private void ApplyConstructionWorkState(BridgeComponent bridgeComponent, int stateIndex)
@@ -1608,6 +1705,13 @@ public class GameplayManager : MonoBehaviour
         }
 
         BridgeComponentNetworkState state = bridgeComponentStates[stateIndex];
+        BridgeComponentNetworkState progressBefore = state;
+        Vector3 actorPosition = NetworkManager.Singleton.ConnectedClients.TryGetValue(senderClientId,
+            out NetworkClient actorClient) && actorClient.PlayerObject != null
+            ? actorClient.PlayerObject.transform.position : bridgeComponent.transform.position;
+        Vector3 contactPosition = selectedTool.itemType == EquippableItemType.Wrench
+            ? ResolveToolWorkContactPosition(bridgeComponent, -1, actorPosition)
+            : Vector3.zero;
         if (bridgeComponent.ConstructionSite != null &&
             state.constructionStage != (int)BridgeConstructionStage.Hammering)
         {
@@ -1635,6 +1739,8 @@ public class GameplayManager : MonoBehaviour
         CheckCurrentStageMountingProgress();
         NotifyBridgeRequirementsChanged();
         BroadcastBridgeState();
+        if (HasToolActionProgressed(bridgeComponent, selectedTool.itemType, progressBefore, state))
+            EmitToolProgressAccentForClient(senderClientId, selectedTool.itemType, contactPosition);
     }
 
     private void RequestFullBridgeStateFromServer()

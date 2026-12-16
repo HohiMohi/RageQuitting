@@ -63,6 +63,7 @@ public class NPCAttackController : NetworkBehaviour
     private NPCBrain brain;
     private NPCHealth health;
     private NPCFactionMember factionMember;
+    private NPCAudioEmitter audioEmitter;
     private PendingAttackType pendingAttackType;
     private float pendingAttackTime;
     private BaseResourceNew pendingResourceTarget;
@@ -87,6 +88,7 @@ public class NPCAttackController : NetworkBehaviour
         brain = GetComponent<NPCBrain>();
         health = GetComponent<NPCHealth>();
         factionMember = GetComponent<NPCFactionMember>();
+        TryGetComponent(out audioEmitter);
     }
 
     private void Update()
@@ -351,7 +353,11 @@ public class NPCAttackController : NetworkBehaviour
             return;
         }
 
-        target.TryDamageFromNpc(toolType, attackDamage);
+        if (target.TryDamageFromNpcWithOutcome(toolType, attackDamage, out bool destroyed)
+            && audioEmitter != null)
+        {
+            audioEmitter.PlayConfirmedCueAtPoint(destroyed ? NPCAudioCue.ResourceDestroy : NPCAudioCue.ResourceHit, targetPoint);
+        }
     }
 
     private void PerformTargetedCombatAttackImmediate()

@@ -36,7 +36,7 @@ public partial class PlayerActionController
             site.DiggingSubstage != FoundationDiggingSubstage.Loosening || !hasHit ||
             !IsFoundationSoilHitValid(site, item.actionRange, 0f, soilHit)) return true;
 
-        accepted = TryApplyFoundationSoilImpact(site, item, aimRay);
+        accepted = TryApplyFoundationSoilImpact(site, item, aimRay, soilHit.point);
         return true;
     }
 
@@ -60,7 +60,8 @@ public partial class PlayerActionController
         return site != null && site.ExcavationVolume != null && site.ExcavationVolume.UsesLooseSoilHeightField;
     }
 
-    private bool TryApplyFoundationSoilImpact(BridgeConstructionSite site, EquippableItemSO item, Ray aimRay)
+    private bool TryApplyFoundationSoilImpact(BridgeConstructionSite site, EquippableItemSO item, Ray aimRay,
+        Vector3 contactPosition)
     {
         if (site == null || item == null || !HasReciprocalLooseSoilConfiguration(site) ||
             GameplayManager.Instance == null || !site.TryGetComponent(out BridgeComponent bridgeComponent)) return false;
@@ -69,8 +70,14 @@ public partial class PlayerActionController
         if (manager != null && manager.IsListening && !IsSpawned) return false;
         if (manager == null || !manager.IsListening)
         {
-            return GameplayManager.Instance.TryApplyFoundationSoilWorkOffline(
+            BridgeComponentNetworkState progressBefore = GameplayManager.CaptureToolActionProgressState(bridgeComponent);
+            bool accepted = GameplayManager.Instance.TryApplyFoundationSoilWorkOffline(
                 bridgeComponent, item.itemType, item.ConstructionWorkPower);
+            BridgeComponentNetworkState progressAfter = GameplayManager.CaptureToolActionProgressState(bridgeComponent);
+            if (accepted && GameplayManager.HasToolActionProgressed(bridgeComponent, item.itemType,
+                    progressBefore, progressAfter))
+                EmitPilotProgressAccentOffline(item.itemType, ActionImpactSurfaceType.Soil, contactPosition);
+            return accepted;
         }
 
         if (IsServer)
@@ -141,14 +148,21 @@ public partial class PlayerActionController
         return found;
     }
 
-    private void SpawnImpactEffectAt(Vector3 point, Vector3 normal, ActionImpactSurfaceType surfaceType)
+    private void SpawnImpactEffectAt(Vector3 point, Vector3 normal, ActionImpactSurfaceType surfaceType,
+        EquippableItemSO pilotItem = null, bool progressed = false)
     {
         if (_impactEffectSpawner == null) return;
         float feedbackStrength = actionItem != null && actionItem.actionProfile != null
             ? actionItem.actionProfile.impactFeedbackStrength
             : 1f;
         Vector3 safeNormal = normal.sqrMagnitude > 0.0001f ? normal.normalized : -transform.forward;
-        _impactEffectSpawner.SpawnImpact(point, safeNormal, surfaceType, feedbackStrength);
+        bool pilotContactPlayed = pilotItem != null && IsPilotTool(pilotItem.itemType)
+            && PlayPilotContact(pilotItem, surfaceType, point, progressed);
+        if (pilotContactPlayed)
+            _impactEffectSpawner.SpawnImpactWithPilotAudio(point, safeNormal, surfaceType, feedbackStrength,
+                pilotItem.itemType, true);
+        else
+            _impactEffectSpawner.SpawnImpact(point, safeNormal, surfaceType, feedbackStrength);
     }
 
     [ServerRpc]
@@ -183,8 +197,13 @@ public partial class PlayerActionController
         if (!site.TryGetComponent(out BridgeComponent bridgeComponent) || bridgeComponent.ComponentID != componentID) return false;
 
         double serverTime = manager.ServerTime.Time;
-        if (serverTime < nextServerFoundationSoilImpactTime ||
-            !GameplayManager.Instance.TryApplyValidatedFoundationSoilWork(componentID, senderClientId)) return false;
+        if (serverTime < nextServerFoundationSoilImpactTime) return false;
+        BridgeComponentNetworkState progressBefore = GameplayManager.CaptureToolActionProgressState(bridgeComponent);
+        if (!GameplayManager.Instance.TryApplyValidatedFoundationSoilWork(componentID, senderClientId)) return false;
+        BridgeComponentNetworkState progressAfter = GameplayManager.CaptureToolActionProgressState(bridgeComponent);
+        if (GameplayManager.HasToolActionProgressed(bridgeComponent, EquippableItemType.Shovel,
+                progressBefore, progressAfter))
+            EmitPilotProgressAccentServer(EquippableItemType.Shovel, ActionImpactSurfaceType.Soil, serverHit.point);
         nextServerFoundationSoilImpactTime = serverTime + GetMinimumCombatImpactInterval(serverItem);
         return true;
     }

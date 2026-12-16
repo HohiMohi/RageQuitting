@@ -43,24 +43,85 @@ public class ActionImpactEffectSpawner : NetworkBehaviour
         ActionImpactSurfaceType surfaceType = ActionImpactSurfaceType.Default,
         float strength = 1f)
     {
+        SpawnImpactInternal(position, normal, surfaceType, strength, false, 0, false);
+    }
+
+    public void SpawnImpactWithPilotAudio(Vector3 position, Vector3 normal, ActionImpactSurfaceType surfaceType,
+        float strength, EquippableItemType itemType, bool actorPlayedLocally)
+    {
+        SpawnImpactInternal(position, normal, surfaceType, strength, true, (int)itemType, actorPlayedLocally);
+    }
+
+    /// <summary>Relays a validated tool contact cue without creating impact VFX or legacy feedback.</summary>
+    public void PlayPilotContactAudioOnly(Vector3 position, ActionImpactSurfaceType surfaceType,
+        EquippableItemType itemType, bool actorPlayedLocally)
+    {
+        NetworkManager manager = NetworkManager;
+        if (manager == null || !manager.IsListening || !IsSpawned) return;
+        if (IsServer)
+        {
+            EquippableItemType acceptedItemType = EquippableItemType.None;
+            bool accepted = TryGetComponent(out PlayerActionController controller)
+                && controller.TryAcceptPilotContact(OwnerClientId, (int)itemType, surfaceType, position,
+                    out acceptedItemType);
+            if (accepted)
+                PilotContactAudioOnlyClientRpc(position, surfaceType, (int)acceptedItemType, OwnerClientId, actorPlayedLocally);
+            return;
+        }
+        RequestPilotContactAudioOnlyServerRpc(position, surfaceType, (int)itemType, actorPlayedLocally);
+    }
+
+    [ServerRpc(RequireOwnership = false)]
+    private void RequestPilotContactAudioOnlyServerRpc(Vector3 position, ActionImpactSurfaceType surfaceType,
+        int requestedItemType, bool actorPlayedLocally, ServerRpcParams rpc = default)
+    {
+        if (rpc.Receive.SenderClientId != OwnerClientId || !TryGetComponent(out PlayerActionController controller)
+            || !controller.TryAcceptPilotContact(rpc.Receive.SenderClientId, requestedItemType, surfaceType,
+                position, out EquippableItemType acceptedItemType)) return;
+        PilotContactAudioOnlyClientRpc(position, surfaceType, (int)acceptedItemType, OwnerClientId, actorPlayedLocally);
+    }
+
+    [ClientRpc]
+    private void PilotContactAudioOnlyClientRpc(Vector3 position, ActionImpactSurfaceType surfaceType,
+        int acceptedItemType, ulong actorClientId, bool actorPlayedLocally)
+    {
+        NetworkManager manager = NetworkManager;
+        bool isActor = manager != null && manager.LocalClientId == actorClientId;
+        if (isActor && actorPlayedLocally) return;
+        if (!TryGetComponent(out PlayerActionController controller)
+            || !controller.PlayRelayedPilotContact(acceptedItemType, surfaceType, position)) return;
+    }
+
+    private void SpawnImpactInternal(Vector3 position, Vector3 normal, ActionImpactSurfaceType surfaceType,
+        float strength, bool pilotContactRequested, int requestedItemType, bool actorPlayedLocally)
+    {
         normal = GetSafeNormal(normal);
         strength = Mathf.Max(0f, strength);
 
-        if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsSpawned)
+        NetworkManager manager = NetworkManager;
+        if (manager != null && manager.IsListening && IsSpawned)
         {
+            if (pilotContactRequested && !IsOwner) return;
             if (IsServer)
             {
-                SpawnImpactClientRpc(position, normal, surfaceType, strength);
+                EquippableItemType acceptedItemType = EquippableItemType.None;
+                bool accepted = pilotContactRequested && TryGetComponent(out PlayerActionController controller)
+                    && controller.TryAcceptPilotContact(OwnerClientId, requestedItemType, surfaceType, position,
+                        out acceptedItemType);
+                SpawnImpactClientRpc(position, normal, surfaceType, strength, !pilotContactRequested || !accepted,
+                    accepted ? (int)acceptedItemType : 0, OwnerClientId, actorPlayedLocally, accepted);
             }
             else
             {
-                RequestSpawnImpactServerRpc(position, normal, surfaceType, strength);
+                RequestSpawnImpactServerRpc(position, normal, surfaceType, strength, pilotContactRequested,
+                    requestedItemType, actorPlayedLocally);
             }
 
             return;
         }
 
-        SpawnImpactLocal(position, normal, surfaceType, strength);
+        SpawnImpactLocal(position, normal, surfaceType, strength,
+            !pilotContactRequested || !actorPlayedLocally);
     }
 
     [ServerRpc(RequireOwnership = false)]
@@ -68,9 +129,20 @@ public class ActionImpactEffectSpawner : NetworkBehaviour
         Vector3 position,
         Vector3 normal,
         ActionImpactSurfaceType surfaceType,
-        float strength)
+        float strength,
+        bool pilotContactRequested,
+        int requestedItemType,
+        bool actorPlayedLocally,
+        ServerRpcParams rpc = default)
     {
-        SpawnImpactClientRpc(position, GetSafeNormal(normal), surfaceType, Mathf.Clamp(strength, 0f, 2f));
+        EquippableItemType acceptedItemType = EquippableItemType.None;
+        bool accepted = pilotContactRequested && rpc.Receive.SenderClientId == OwnerClientId
+            && TryGetComponent(out PlayerActionController controller)
+            && controller.TryAcceptPilotContact(rpc.Receive.SenderClientId, requestedItemType, surfaceType,
+                position, out acceptedItemType);
+        SpawnImpactClientRpc(position, GetSafeNormal(normal), surfaceType, Mathf.Clamp(strength, 0f, 2f),
+            !pilotContactRequested || !accepted, accepted ? (int)acceptedItemType : 0, OwnerClientId,
+            actorPlayedLocally && rpc.Receive.SenderClientId == OwnerClientId, accepted);
     }
 
     [ClientRpc]
@@ -78,16 +150,34 @@ public class ActionImpactEffectSpawner : NetworkBehaviour
         Vector3 position,
         Vector3 normal,
         ActionImpactSurfaceType surfaceType,
-        float strength)
+        float strength,
+        bool playLegacyAudio,
+        int acceptedPilotItemType,
+        ulong actorClientId,
+        bool actorPlayedLocally,
+        bool pilotContactAccepted)
     {
-        SpawnImpactLocal(position, GetSafeNormal(normal), surfaceType, Mathf.Clamp(strength, 0f, 2f));
+        NetworkManager manager = NetworkManager;
+        bool isActor = manager != null && manager.LocalClientId == actorClientId;
+        bool skipActorAudio = isActor && actorPlayedLocally;
+        SpawnImpactLocal(position, GetSafeNormal(normal), surfaceType, Mathf.Clamp(strength, 0f, 2f),
+            playLegacyAudio && !skipActorAudio);
+        if (pilotContactAccepted && !isActor && !TryPlayPilotContact(acceptedPilotItemType, surfaceType, position))
+            PlayImpactAudio(position, surfaceType, GetFeedback(surfaceType), Mathf.Clamp(strength, 0f, 2f));
+    }
+
+    private bool TryPlayPilotContact(int itemType, ActionImpactSurfaceType surfaceType, Vector3 position)
+    {
+        if (!TryGetComponent(out PlayerActionController controller)) return false;
+        return controller.PlayRelayedPilotContact(itemType, surfaceType, position);
     }
 
     private void SpawnImpactLocal(
         Vector3 position,
         Vector3 normal,
         ActionImpactSurfaceType surfaceType,
-        float strength)
+        float strength,
+        bool playAudio = true)
     {
         Quaternion rotation = Quaternion.LookRotation(GetSafeNormal(normal));
         ActionImpactFeedbackEntry feedback = GetFeedback(surfaceType);
@@ -112,7 +202,19 @@ public class ActionImpactEffectSpawner : NetworkBehaviour
             SpawnFallbackEffect(position, rotation, surfaceType, strength);
         }
 
-        PlayImpactAudio(position, surfaceType, feedback, strength);
+        if (playAudio) PlayImpactAudio(position, surfaceType, feedback, strength);
+    }
+
+    /// <summary>Offline pilot path: preserve impact VFX while replacing its legacy contact sound.</summary>
+    public void SpawnImpactWithoutAudioOffline(Vector3 position, Vector3 normal,
+        ActionImpactSurfaceType surfaceType = ActionImpactSurfaceType.Default, float strength = 1f)
+    {
+        if (NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsSpawned)
+        {
+            SpawnImpact(position, normal, surfaceType, strength);
+            return;
+        }
+        SpawnImpactLocal(position, GetSafeNormal(normal), surfaceType, Mathf.Max(0f, strength), false);
     }
 
     private void SpawnFallbackEffect(
@@ -207,7 +309,7 @@ public class ActionImpactEffectSpawner : NetworkBehaviour
         AudioSource.PlayClipAtPoint(clip, position, Mathf.Clamp01(volume * Mathf.Max(0.25f, strength)));
     }
 
-    private static AudioClip GetFallbackClip(ActionImpactSurfaceType surfaceType)
+    internal static AudioClip GetFallbackClip(ActionImpactSurfaceType surfaceType)
     {
         if (fallbackClips.TryGetValue(surfaceType, out AudioClip existing) && existing != null)
         {

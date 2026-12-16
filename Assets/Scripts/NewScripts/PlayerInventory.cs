@@ -324,6 +324,7 @@ public class PlayerInventory : NetworkBehaviour
                 currentMovementSpeedPenaltyMultiplier = inventoryMovementSpeedPenalty
             });
             PublishInventorySlotsChanged();
+            PublishToolInventoryCue(ToolInventoryAudioSettings.Cue.Pickup);
             return true; // Item added successfully
         }
         else
@@ -360,6 +361,7 @@ public class PlayerInventory : NetworkBehaviour
         if (_currentInventoryOccupiedSlots <= 0 || inventoryItems[0] == null)
             return false;
         EquippableItemSO item = inventoryItems[0];
+        EquippableItemType previousType = item.itemType;
         NetworkObject dropper = NetworkObject;
         bool spawned = IsNetworkStateActive()
             ? EquippableItem.SpawnNetworkedDrop(item, dropper)
@@ -372,6 +374,9 @@ public class PlayerInventory : NetworkBehaviour
         NotifyInventoryContentChanged(0);
         if (inventoryItems.Length > 1) NotifyInventoryContentChanged(1);
         PublishInventorySlotsChanged();
+        EquippableItemSO promotedItem = GetCurrentSelectedItem();
+        if (promotedItem != null && promotedItem.itemType != previousType)
+            PublishToolInventoryCue(ToolInventoryAudioSettings.Cue.Equip);
         return true;
     }
 
@@ -385,6 +390,7 @@ public class PlayerInventory : NetworkBehaviour
     {
         if (inventoryItems.Length > 1 && _currentInventoryOccupiedSlots > 1 && inventoryItems[0] != null && inventoryItems[1] != null)
         {
+            EquippableItemType previousType = inventoryItems[0].itemType;
             // Swap the items in the inventory
             EquippableItemSO temp = inventoryItems[0];
             inventoryItems[0] = inventoryItems[1];
@@ -405,11 +411,29 @@ public class PlayerInventory : NetworkBehaviour
                 selectedItem = GetCurrentSelectedItem()
             });
             PublishInventorySlotsChanged();
+            if (inventoryItems[0] != null && inventoryItems[0].itemType != previousType)
+                PublishToolInventoryCue(ToolInventoryAudioSettings.Cue.Equip);
         }
         else
         {
             Debug.Log("Not enough items to swap.");
         }
+    }
+
+    private void PublishToolInventoryCue(ToolInventoryAudioSettings.Cue cue)
+    {
+        if (NetworkManager != null && NetworkManager.IsListening && IsSpawned)
+        {
+            if (IsServer) PlayToolInventoryCueClientRpc(cue);
+            return;
+        }
+        ToolInventoryAudioSettings.PlayCue(cue, transform.position);
+    }
+
+    [ClientRpc]
+    private void PlayToolInventoryCueClientRpc(ToolInventoryAudioSettings.Cue cue)
+    {
+        ToolInventoryAudioSettings.PlayCue(cue, transform.position);
     }
 
     private void RecountInventory()
@@ -432,6 +456,8 @@ public class PlayerInventory : NetworkBehaviour
     {
         if (IsNetworkStateActive() && !IsServer) return false;
         bool changed = false;
+        EquippableItemType previousSelectedType = GetCurrentSelectedItem() != null
+            ? GetCurrentSelectedItem().itemType : EquippableItemType.None;
         NetworkObject dropper = NetworkObject;
         EquippableItemSO[] survivors = new EquippableItemSO[inventoryItems.Length];
         int survivorCount = 0;
@@ -453,6 +479,9 @@ public class PlayerInventory : NetworkBehaviour
             NotifyInventoryContentChanged(0);
             if (inventoryItems.Length > 1) NotifyInventoryContentChanged(1);
             PublishInventorySlotsChanged();
+            EquippableItemSO selected = GetCurrentSelectedItem();
+            if (selected != null && selected.itemType != previousSelectedType)
+                PublishToolInventoryCue(ToolInventoryAudioSettings.Cue.Equip);
         }
         return changed;
     }

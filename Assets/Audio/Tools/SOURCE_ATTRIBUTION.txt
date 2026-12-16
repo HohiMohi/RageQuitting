@@ -1,0 +1,40 @@
+Stage 1 Tool Audio Pilot: Axe + Industrial Hammer
+
+DAEDAL whoosh source
+- Original creator: DAEDAL
+- Original library: DAEDAL Whoosh Library (free packs)
+- Official release: https://daedal.art/resources/whoosh-library/
+- Downloaded official release: https://github.com/luciansofronie/daedal-downloads/releases/download/packs-v1/DAEDAL_Whoosh_Library.zip
+- License: CC0 1.0 Universal. Original LICENSE.txt and README.txt are included beside these clips.
+- Original clips were WAV, 48 kHz, 24-bit stereo. The six *_Strike.wav working files below are trimmed to mono, 22.05 kHz, PCM16 with short fade boundaries. Their original WAVs were used only as temporary authoring inputs and are not shipped.
+- All crops use a 10 ms fade-in and 70 ms fade-out. Axe crops target a 65 ms peak after Strike begins; Hammer crops target a 95 ms peak.
+
+  Working clip                                      Original source clip                               Target peak
+  DAEDAL_Whoosh_003_Airy_0.3s_RL_Strike.wav         DAEDAL_Whoosh_003_Airy_0.3s_RL.wav                65 ms
+  DAEDAL_Whoosh_023_Whip_0.5s_RL_Strike.wav         DAEDAL_Whoosh_023_Whip_0.5s_RL.wav                65 ms
+  DAEDAL_Whoosh_063_Soft_0.3s_Center_Strike.wav     DAEDAL_Whoosh_063_Soft_0.3s_Center.wav            65 ms
+  DAEDAL_Whoosh_027_Deep_0.3s_Center_Strike.wav     DAEDAL_Whoosh_027_Deep_0.3s_Center.wav            95 ms
+  DAEDAL_Whoosh_042_Swirl_0.5s_LR_Strike.wav        DAEDAL_Whoosh_042_Swirl_0.5s_LR.wav               95 ms
+  DAEDAL_Whoosh_074_Swirl_0.6s_Center_Strike.wav    DAEDAL_Whoosh_074_Swirl_0.6s_Center.wav           95 ms
+
+Kenney impact source
+- Original creator: Kenney (Kenney Vleugels)
+- Official source page: https://kenney.nl/assets/impact-sounds
+- The selected files were downloaded from InstrictLogic's published archive mirror because Kenney's static asset URL returned an HTML page and the signed official download URL could not be fetched in this environment.
+- Distributor: InstrictLogic, package page https://instrictlogic.com/AssetLibrary/sounds/banks/material-impacts-footsteps-kenney-2362a2f7/
+- Download archive: https://instrictlogic.com/soundbank/pack.php?bank=2362a2f7a55426bf0677c3ff
+- License: Creative Commons CC0 (confirmed on Kenney's asset page and support page). No attribution is required; this note records provenance.
+- The archive's LICENSE.txt, SOUNDBANK.txt, and SOURCES-AND-CREDITS.txt are included beside the selected clips.
+- The archive appends content hashes to filenames. Both archive filename and original Kenney name are recorded below.
+
+  Retained archive filename                         Original Kenney clip name                  Use
+  impact-wood-medium-000-c1b92218.ogg                impact-wood-medium-000.ogg                 wood contact
+  impact-wood-medium-001-85a99d73.ogg                impact-wood-medium-001.ogg                 wood contact
+  impact-wood-medium-002-071663b6.ogg                impact-wood-medium-002.ogg                 wood contact
+  impact-metal-heavy-000-fbfc8e4b.ogg                impact-metal-heavy-000.ogg                 metal contact
+  impact-metal-heavy-002-524f65b6.ogg                impact-metal-heavy-002.ogg                 metal contact
+  impact-metal-heavy-004-080fc9fe.ogg                impact-metal-heavy-004.ogg                 metal contact
+  impact-wood-light-000-ebe33593.ogg                 impact-wood-light-000.ogg                  wood work accent
+  impact-metal-light-000-0f9b6e23.ogg                impact-metal-light-000.ogg                 nail work accent
+
+Clip selection was made from source names and the measured crop envelopes; no subjective listening claim is made. Please listen to the in-game result before accepting the audio tuning.

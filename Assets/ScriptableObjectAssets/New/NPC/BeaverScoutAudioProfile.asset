@@ -1,0 +1,75 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e9564334da5fea346841cbb589ded912, type: 3}
+  m_Name: BeaverScoutAudioProfile
+  m_EditorClassIdentifier: Assembly-CSharp::NPCAudioProfile
+  cues:
+  - cue: 0
+    clips:
+    - {fileID: 8300000, guid: 29f49ecc94c97d146b240211a259a17d, type: 3}
+    - {fileID: 8300000, guid: 44bde3d79b8d60f479f3495ac88b80de, type: 3}
+    gain: 0.62
+  - cue: 1
+    clips:
+    - {fileID: 8300000, guid: d92a41fc34e640f459281f9902779ed6, type: 3}
+    - {fileID: 8300000, guid: 4a3834fc1bf9c1a44b6e089659abce6a, type: 3}
+    gain: 0.72
+  - cue: 2
+    clips:
+    - {fileID: 8300000, guid: beb86b9575ed9614c97774e2b76a207f, type: 3}
+    - {fileID: 8300000, guid: 7c84b7773c515144cb20d046dba1273c, type: 3}
+    - {fileID: 8300000, guid: be6e3439cc276944daf7b4ea1681d1cd, type: 3}
+    gain: 0.56
+  - cue: 3
+    clips:
+    - {fileID: 8300000, guid: 18f7ae8597339e049ae7451825dd383a, type: 3}
+    - {fileID: 8300000, guid: b3739acd41501904597adc3b4463be66, type: 3}
+    gain: 0.68
+  - cue: 4
+    clips:
+    - {fileID: 8300000, guid: 260efc95650446c41b14b65579ea86f9, type: 3}
+    - {fileID: 8300000, guid: c1bd03a3a6e84c144ba1b9fdb39cb07f, type: 3}
+    - {fileID: 8300000, guid: c79ba4aa3e6bc10489da9978a39d2fa4, type: 3}
+    gain: 0.76
+  - cue: 5
+    clips:
+    - {fileID: 8300000, guid: b4f9f840668c3224ea2654f86a5d70ca, type: 3}
+    - {fileID: 8300000, guid: 4a71272921e40ab4d9dc6f4339e431d0, type: 3}
+    gain: 0.6
+  - cue: 6
+    clips:
+    - {fileID: 8300000, guid: 11d621f084c4e1349b2b40934356b6ca, type: 3}
+    - {fileID: 8300000, guid: d0d62ef188d2f024987d343d01d7ee24, type: 3}
+    - {fileID: 8300000, guid: 6b7fb13b8589b6c479a74fbc758c177f, type: 3}
+    gain: 0.72
+  - cue: 7
+    clips:
+    - {fileID: 8300000, guid: 5ac40933dbaf1cb4ca31f8cc2a8612d1, type: 3}
+    gain: 0.55
+  - cue: 8
+    clips:
+    - {fileID: 8300000, guid: f497d8492aaf0374c9c291624e6e0162, type: 3}
+    gain: 0.62
+  - cue: 9
+    clips:
+    - {fileID: 8300000, guid: 962a22ed2218c254faba8f8cca5ced99, type: 3}
+    gain: 0.82
+  footstepSettings: {fileID: 11400000, guid: 8db3ff0ac6904c54e950f6375ee1236e, type: 2}
+  outputMixer: {fileID: 5673509658895041725, guid: 637b6b40772d045468ec7472252bf04b, type: 2}
+  footstepInterval: 0.38
+  stepDistance: 0.65
+  stepProbeDistance: 0.4
+  stepGain: 0.7
+  stepMinimumDistance: 1
+  stepMaximumDistance: 8
+  minimumDistance: 1.5
+  maximumDistance: 14

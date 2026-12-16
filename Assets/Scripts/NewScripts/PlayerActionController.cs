@@ -51,6 +51,8 @@ public partial class PlayerActionController : NetworkBehaviour
     private PlayerInteractionNew _playerInteraction;
     private PlayerConcreteTrapController _concreteTrap;
     private ActionImpactEffectSpawner _impactEffectSpawner;
+    [SerializeField] private ToolActionAudioPilot _toolActionAudioPilot;
+    private bool lastAimedNailProgressed;
     [Header("Action Parameters")]
     #region Tooltip
     [Tooltip("Base action range - when player has NOT equipped item.")]
@@ -281,7 +283,7 @@ public partial class PlayerActionController : NetworkBehaviour
         {
             if (!soilAccepted) return false;
             LocalActionTargetObserved?.Invoke(soilSite);
-            SpawnImpactEffectAt(soilHit.point, soilHit.normal, ActionImpactSurfaceType.Soil);
+            SpawnImpactEffectAt(soilHit.point, soilHit.normal, ActionImpactSurfaceType.Soil, selectedItem);
             OnActionPerformed?.Invoke(this, EventArgs.Empty);
             return true;
         }
@@ -612,6 +614,7 @@ public partial class PlayerActionController : NetworkBehaviour
     private bool TryConsumeAimedMountingNail(EquippableItemSO selectedItem, out Collider hitCollider,
         out ActionImpactSurfaceType surfaceType)
     {
+        lastAimedNailProgressed = false;
         hitCollider = null;
         surfaceType = ActionImpactSurfaceType.Default;
         float range = selectedItem != null ? selectedItem.actionRange : baseActionRange;
@@ -625,7 +628,11 @@ public partial class PlayerActionController : NetworkBehaviour
             if (selectedItem != null && selectedItem.itemType == EquippableItemType.IndustrialHammer)
             {
                 if (!IsOwnNetworkSessionActive())
+                {
+                    int previousHitCount = nail.HitCount;
                     nail.TryApplyHammerImpact(selectedItem.itemType, transform.position, transform.forward);
+                    lastAimedNailProgressed = nail.HitCount > previousHitCount;
+                }
                 else if (nail.NetworkObject != null && nail.NetworkObject.IsSpawned)
                 {
                     uint sequence = NextSubmittedMountingNailImpactSequence();
@@ -678,6 +685,7 @@ public partial class PlayerActionController : NetworkBehaviour
 
     public override void OnNetworkSpawn()
     {
+        ResetPilotAudioNetworkState();
         if (IsServer)
         {
             lastServerMountingNailImpactSequence = 0;
@@ -690,6 +698,7 @@ public partial class PlayerActionController : NetworkBehaviour
 
     public override void OnNetworkDespawn()
     {
+        ResetPilotAudioNetworkState();
         nextServerFoundationSoilImpactTime = 0d;
         CancelSawCuttingImmediately();
         HandleCrowbarExtractionNetworkDespawn();
@@ -698,7 +707,8 @@ public partial class PlayerActionController : NetworkBehaviour
     private static bool IsFinite(Vector3 value) => IsFinite(value.x) && IsFinite(value.y) && IsFinite(value.z);
     private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
-    private void SpawnImpactEffect(Collider hitCollider, ActionImpactSurfaceType surfaceType)
+    private void SpawnImpactEffect(Collider hitCollider, ActionImpactSurfaceType surfaceType,
+        EquippableItemSO pilotItem = null, bool progressed = false)
     {
         if (_impactEffectSpawner == null || hitCollider == null || actionTransformHolder == null)
         {
@@ -712,10 +722,7 @@ public partial class PlayerActionController : NetworkBehaviour
             impactNormal = -transform.forward;
         }
 
-        float feedbackStrength = actionItem != null && actionItem.actionProfile != null
-            ? actionItem.actionProfile.impactFeedbackStrength
-            : 1f;
-        _impactEffectSpawner.SpawnImpact(impactPoint, impactNormal.normalized, surfaceType, feedbackStrength);
+        SpawnImpactEffectAt(impactPoint, impactNormal, surfaceType, pilotItem, progressed);
     }
 
     private ActionImpactSurfaceType ResolveImpactSurface(IDamageable damageable, Collider hitCollider)
@@ -733,6 +740,18 @@ public partial class PlayerActionController : NetworkBehaviour
         if (damageable is BaseResourceNew resource && resource.GetBaseResourceSO() != null)
         {
             return resource.GetBaseResourceSO().impactSurfaceType;
+        }
+
+        EquippableItemSO surfaceItem = actionItem != null
+            ? actionItem
+            : _inventory != null ? _inventory.GetCurrentSelectedItem() : null;
+        if (surfaceItem != null && IsPilotTool(surfaceItem.itemType))
+        {
+            ActionImpactSurfaceType mappedSurface = ToolInventoryAudioSettings.ResolveDropSurface(hitCollider,
+                hitCollider != null && actionTransformHolder != null
+                    ? hitCollider.ClosestPoint(actionTransformHolder.position)
+                    : transform.position);
+            if (mappedSurface != ActionImpactSurfaceType.Default) return mappedSurface;
         }
 
         EquippableItemSO selectedItem = actionItem != null
@@ -917,15 +936,22 @@ public partial class PlayerActionController : NetworkBehaviour
 
         Ray aimRay = new(aimOrigin, aimDirection);
         if (!MountingNailAimResolver.TryFindCandidate(aimRay, serverItem.actionRange, transform,
-                out MountingNail aimedNail, out _, out _) || aimedNail != nail)
+                out MountingNail aimedNail, out Collider aimCollider, out _) || aimedNail != nail)
             return false;
+        Vector3 impactPosition = aimCollider != null
+            ? aimCollider.ClosestPoint(aimOrigin)
+            : nail.transform.position;
 
         double serverTime = manager.ServerTime.Time;
+        int previousHitCount = nail.HitCount;
         if (serverTime < nextServerCombatImpactTime
             || !nail.TryApplyHammerImpact(EquippableItemType.IndustrialHammer, transform.position, transform.forward))
             return false;
 
         nextServerCombatImpactTime = serverTime + GetMinimumCombatImpactInterval(serverItem);
+        if (nail.HitCount > previousHitCount)
+            EmitPilotProgressAccentServer(EquippableItemType.IndustrialHammer, ActionImpactSurfaceType.Metal,
+                impactPosition);
         return true;
     }
 
@@ -1307,7 +1333,7 @@ public partial class PlayerActionController : NetworkBehaviour
                 hit = true;
                 observedTarget = soilSite;
                 surfaceType = ActionImpactSurfaceType.Soil;
-                SpawnImpactEffectAt(soilHit.point, soilHit.normal, surfaceType);
+                SpawnImpactEffectAt(soilHit.point, soilHit.normal, surfaceType, impactItem);
                 OnActionPerformed?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -1316,28 +1342,104 @@ public partial class PlayerActionController : NetworkBehaviour
             hit = true;
             surfaceType = nailSurface;
             observedTarget = nailCollider;
-            SpawnImpactEffect(nailCollider, surfaceType);
+            SpawnImpactEffect(nailCollider, surfaceType, impactItem, lastAimedNailProgressed);
             OnActionPerformed?.Invoke(this, EventArgs.Empty);
         }
         else if (TryGetSingleActionTarget(actionRange, out IDamageable damageable, out Collider hitCollider))
         {
             observedTarget = damageable as Component;
             if (observedTarget == null) observedTarget = hitCollider;
+            bool pilotProgressed = false;
+            bool isWoodResource = false;
             if (IsCombatTarget(damageable))
             {
                 hit = TrySubmitCombatImpact(damageable, impactItem);
             }
             else
             {
-                damageable.DamageReceived(impactItem, actionDamage);
+                BaseResourceNew resource = damageable as BaseResourceNew;
+                float durabilityBefore = -1f;
+                BaseResourceSO resourceDefinition = resource != null ? resource.GetBaseResourceSO() : null;
+                isWoodResource = resourceDefinition != null
+                    && resourceDefinition.impactSurfaceType == ActionImpactSurfaceType.Wood;
+                bool isPickaxeResource = resourceDefinition != null && impactItem != null
+                    && impactItem.itemType == EquippableItemType.Pickaxe
+                    && (resourceDefinition.impactSurfaceType == ActionImpactSurfaceType.Stone
+                        || resourceDefinition.impactSurfaceType == ActionImpactSurfaceType.Metal);
+                bool routesPilotDamage = resource != null && impactItem != null
+                    && (isWoodResource && impactItem.itemType == EquippableItemType.Axe || isPickaxeResource);
+                if (routesPilotDamage)
+                    durabilityBefore = resource.CurrentResourceDurability;
+                if (routesPilotDamage)
+                {
+                    Vector3 progressPoint = hitCollider.ClosestPoint(actionTransformHolder != null
+                        ? actionTransformHolder.position
+                        : transform.position);
+                    resource.DamageReceivedFromPilot(impactItem, actionDamage, this, progressPoint);
+                }
+                else
+                {
+                    BridgeComponent progressComponent = null;
+                    BridgeComponentNetworkState progressBefore = default;
+                    Vector3 progressPosition = default;
+                    bool trackOfflineWork = !IsOwnNetworkSessionActive() && impactItem != null
+                        && (impactItem.itemType == EquippableItemType.Pickaxe
+                            || impactItem.itemType == EquippableItemType.Shovel
+                            || impactItem.itemType == EquippableItemType.Wrench);
+                    if (trackOfflineWork)
+                    {
+                        Component targetComponent = damageable as Component;
+                        progressComponent = targetComponent != null
+                            ? targetComponent.GetComponentInParent<BridgeComponent>() : null;
+                        if (progressComponent != null)
+                        {
+                            progressBefore = GameplayManager.CaptureToolActionProgressState(progressComponent);
+                            progressPosition = hitCollider.ClosestPoint(actionTransformHolder != null
+                                ? actionTransformHolder.position : transform.position);
+                        }
+                    }
+                    damageable.DamageReceived(impactItem, actionDamage);
+                    if (progressComponent != null)
+                    {
+                        BridgeComponentNetworkState progressAfter =
+                            GameplayManager.CaptureToolActionProgressState(progressComponent);
+                        if (GameplayManager.HasToolActionProgressed(progressComponent, impactItem.itemType,
+                                progressBefore, progressAfter))
+                            EmitPilotProgressAccentOffline(impactItem.itemType,
+                                impactItem.itemType == EquippableItemType.Pickaxe
+                                    ? ActionImpactSurfaceType.Stone
+                                    : impactItem.itemType == EquippableItemType.Shovel
+                                        ? ActionImpactSurfaceType.Soil : ActionImpactSurfaceType.Metal,
+                                progressPosition);
+                    }
+                }
                 hit = true;
+                if (isWoodResource && impactItem != null && impactItem.itemType == EquippableItemType.Axe
+                    && durabilityBefore >= 0f)
+                    pilotProgressed = resource.CurrentResourceDurability < durabilityBefore;
             }
 
             if (hit)
             {
                 surfaceType = ResolveImpactSurface(damageable, hitCollider);
-                SpawnImpactEffect(hitCollider, surfaceType);
+                SpawnImpactEffect(hitCollider, surfaceType, impactItem, isWoodResource && pilotProgressed);
                 OnActionPerformed?.Invoke(this, EventArgs.Empty);
+            }
+        }
+
+        if (!hit && impactItem != null && IsPilotTool(impactItem.itemType)
+            && _playerInteraction != null && _playerInteraction.TryGetAimRay(out Ray contactRay))
+        {
+            float contactRange = Mathf.Max(0f, _playerInteraction.InteractionDistance);
+            if (contactRange > 0f && TryFindNearestSolidHit(contactRay, contactRange, out RaycastHit contactHit)
+                && IsImpactPointInActionVolume(contactHit.point, actionRange))
+            {
+                ActionImpactSurfaceType contactSurface = ToolInventoryAudioSettings.ResolveDropSurface(
+                    contactHit.collider, contactHit.point);
+                bool playedLocally = PlayPilotContact(impactItem, contactSurface, contactHit.point, false);
+                if (_impactEffectSpawner != null && IsOwnNetworkSessionActive())
+                    _impactEffectSpawner.PlayPilotContactAudioOnly(contactHit.point, contactSurface,
+                        impactItem.itemType, playedLocally);
             }
         }
 
@@ -1350,6 +1452,16 @@ public partial class PlayerActionController : NetworkBehaviour
             hit,
             surfaceType));
         if (observedTarget != null) LocalActionTargetObserved?.Invoke(observedTarget);
+    }
+
+    private bool IsImpactPointInActionVolume(Vector3 point, float range)
+    {
+        if (actionTransformHolder == null || !IsFinite(point)) return false;
+        Vector3 localPoint = Quaternion.Inverse(actionTransformHolder.rotation)
+            * (point - actionTransformHolder.position);
+        float extent = Mathf.Max(0f, range);
+        return Mathf.Abs(localPoint.x) <= extent && Mathf.Abs(localPoint.y) <= extent
+            && Mathf.Abs(localPoint.z) <= extent;
     }
 
     private void CompleteProfiledAction()
@@ -1376,6 +1488,8 @@ public partial class PlayerActionController : NetworkBehaviour
             ? actionItem.actionProfile.GetPhaseDuration(phase)
             : 0f;
         currentActionPhaseTimer = currentActionPhaseDuration;
+        if (phase == EquippableActionPhase.Strike && actionItem != null && _toolActionAudioPilot != null)
+            PlayPilotWhooshAtStrike(actionItem);
     }
 
     private bool HasLocalActionAuthority()

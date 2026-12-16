@@ -77,6 +77,15 @@ Brak wpisu lub assetu jest poprawną konfiguracją i uruchamia proceduralny
 fallback. Docelowe klipy/prefaby przypisuje się per powierzchnia na prefabie
 gracza.
 
+### Udźwiękowienie narzędzi
+
+1. Otwórz `Assets/Audio/Tools/ToolsMixer.mixer`, aby ustawić wspólną głośność grupy `Tools`. Przypisz ją w polu `toolsMixerGroup` komponentu `ToolActionAudioPilot` na `Assets/Prefabs/PlayerNew.prefab` oraz w ustawieniach ekwipunku opisanych poniżej.
+2. W `ToolActionAudioPilot` uzupełnij listę świstów danego narzędzia (`*Whooshes`), wymagane listy kontaktów materiałowych (`*Contacts`) i klip `*WorkAccent`, jeśli narzędzie sygnalizuje postęp. Siekiera i młot przemysłowy korzystają z pól `whooshVolume`, `contactVolume` i `progressVolume`, a kilof, łopata, klucz i łom z pól `profiledTool*Volume`. Zwykły zamach łomu ma świst i kontakt. Akcent pracy odzywa się po rzeczywistym przyroście postępu.
+3. W `Assets/Resources/ToolInventoryAudioSettings.asset` ustaw `pickupClip`, `equipClip`, klipy `*DropClip` i odpowiadające im pola `*Gain`. Zachowaj nazwę i ścieżkę zasobu. Bieżące ustawienia tłumienia to 1–8 m dla ekwipunku i 1–12 m dla upuszczenia. Można je zmienić w polach `*Distance`. `minimumDropNormalSpeed` wynosi obecnie 0,7 m/s. Dźwięk odzywa się przy pierwszym kontakcie, którego składowa prędkości prostopadła do powierzchni osiąga ten próg.
+4. Zasięgi akcji są ustawione w kodzie. Świst innego gracza wygasa między 1 a 6 m, a kontakt i postęp między 1 a 12 m. Materiał upadku wynika z konfiguracji zasobu, oznaczenia powierzchni lub mapowania terenu. Dla nierozpoznanej powierzchni zagra klip domyślny.
+5. W `Assets/Resources/ToolSpecialActionAudioSettings.asset` ustaw grupę `toolsMixerGroup` na `Tools`, klipy `crowbarTensionLoop`, `crowbarRemovalPop`, `ropeThrow`, `ropeLatch`, `ropeReelLoop`, `ropeUnclip`, `spiritLevelPlace` i `spiritLevelLift` oraz ich pola `*Gain`. Dźwięki są przestrzenne i cichną liniowo od 1 m (`minimumDistance`) do 12 m (`maximumDistance`). Zachowaj ścieżkę zasobu.
+
+Na hoście i kliencie sprawdź pudło, kontakt bez postępu, zaakceptowany przyrost pracy, podniesienie, zamianę i pojedynczy dźwięk po upuszczeniu. Dodatkowo sprawdź zaakceptowane i anulowane użycie łomu, rzeczywiste skracanie liny oraz zatrzymanie przy przeszkodzie lub limicie, a także dźwięki przyłożenia i odjęcia poziomicy w punkcie pomiaru.
 ### Player UI
 
 | Komponent | Pola |

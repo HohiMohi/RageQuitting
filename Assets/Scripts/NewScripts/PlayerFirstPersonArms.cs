@@ -20,6 +20,7 @@ public class PlayerFirstPersonArms : NetworkBehaviour
     [SerializeField] private PlayerTurnFeedback playerTurnFeedback;
     [SerializeField] private PlayerCameraFeedbackComposer cameraFeedbackComposer;
     [SerializeField] private AudioSource toolAudioSource;
+    [SerializeField] private ToolActionAudioPilot toolActionAudioPilot;
 
     [Header("Rendering")]
     [SerializeField, Range(0, 31)] private int firstPersonRenderLayer = 30;
@@ -1245,6 +1246,11 @@ public class PlayerFirstPersonArms : NetworkBehaviour
     private void PlaySwingAudio(EquippableItemSO item, EquippableActionProfileSO profile)
     {
         if (item == null || profile == null)
+        {
+            return;
+        }
+
+        if (toolActionAudioPilot != null && toolActionAudioPilot.IsConfiguredFor(item))
         {
             return;
         }

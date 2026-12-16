@@ -262,7 +262,10 @@ public sealed partial class MountingNail : NetworkBehaviour, ISingleCarryPlaceme
         replicatedState.OnValueChanged += ReplicatedStateChanged;
         replicatedAttachment.OnValueChanged += ReplicatedAttachmentChanged;
         replicatedPreparedSecondsRemaining.OnValueChanged += RemainingChanged;
+        extractionSnapshot.OnValueChanged += OnReplicatedExtractionSnapshotChanged;
         subscribed = true;
+        if (extractionSnapshot.Value.Active) ApplyCrowbarExtractionAudio(extractionSnapshot.Value);
+        else ToolSpecialActionAudio.StopCrowbarTension(this);
         ApplyPhysicsForState(State);
         if (!IsServer && IsEmbeddedState(State)) ResolveReplicatedAttachment();
     }
@@ -271,6 +274,7 @@ public sealed partial class MountingNail : NetworkBehaviour, ISingleCarryPlaceme
     {
         ClearPreparedPlayerAssociation();
         OnExtractionLifecycleEnded();
+        extractionSnapshot.OnValueChanged -= OnReplicatedExtractionSnapshotChanged;
         ReleaseFirstTargetFollow();
         ReleasePairConnection();
         Unsubscribe();
@@ -281,6 +285,7 @@ public sealed partial class MountingNail : NetworkBehaviour, ISingleCarryPlaceme
     {
         ClearPreparedPlayerAssociation();
         OnExtractionLifecycleEnded();
+        extractionSnapshot.OnValueChanged -= OnReplicatedExtractionSnapshotChanged;
         ReleaseFirstTargetFollow();
         ReleasePairConnection();
         Unsubscribe();

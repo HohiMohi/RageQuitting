@@ -48,6 +48,9 @@ public sealed class BeaverScoutMudballPlayModeTests
     }
 
     private static readonly Type ThrowType = Type.GetType("BeaverScoutMudThrow, Assembly-CSharp");
+    private static readonly Type AudioEmitterType = Type.GetType("NPCAudioEmitter, Assembly-CSharp");
+    private static readonly Type AudioProfileType = Type.GetType("NPCAudioProfile, Assembly-CSharp");
+    private static readonly Type AudioCueType = Type.GetType("NPCAudioCue, Assembly-CSharp");
     private static readonly Type MudballType = Type.GetType("BeaverScoutMudball, Assembly-CSharp");
     private static readonly Type PlayerHealthType = Type.GetType("PlayerHealth, Assembly-CSharp");
     private static readonly Type ScoutBehaviorType = Type.GetType("BeaverScoutBehaviorSO, Assembly-CSharp");
@@ -299,10 +302,12 @@ public sealed class BeaverScoutMudballPlayModeTests
         Component thrower = scoutPrefab.GetComponent(ThrowType);
         AnimationClip clip = (AnimationClip)ThrowType.GetField("windupAnimationClip", BindingFlags.Instance | BindingFlags.NonPublic)
             .GetValue(thrower);
-        AudioSource source = (AudioSource)ThrowType.GetField("windupAudioSource", BindingFlags.Instance | BindingFlags.NonPublic)
-            .GetValue(thrower);
-        AudioClip cue = (AudioClip)ThrowType.GetField("windupCue", BindingFlags.Instance | BindingFlags.NonPublic)
-            .GetValue(thrower);
+        Component emitter = scoutPrefab.GetComponent(AudioEmitterType);
+        AudioSource source = (AudioSource)AudioEmitterType.GetField("windupSource", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(emitter);
+        UnityEngine.Object audioProfile = (UnityEngine.Object)AudioEmitterType.GetProperty("Profile").GetValue(emitter);
+        object windupCue = Enum.Parse(AudioCueType, "Windup");
+        AudioClip cue = (AudioClip)AudioProfileType.GetMethod("GetClip").Invoke(audioProfile, new[] { windupCue, (object)0 });
         UnityEngine.Object behavior = LoadAsset("Assets/ScriptableObjectAssets/New/NPC/BeaverScoutBehavior.asset",
             Type.GetType("BeaverScoutBehaviorSO, Assembly-CSharp"));
 
@@ -315,7 +320,42 @@ public sealed class BeaverScoutMudballPlayModeTests
         Assert.That(source.spatialBlend, Is.EqualTo(1f));
         Assert.That(source.playOnAwake, Is.False);
         Assert.That(source.loop, Is.False);
+        Assert.That(source.outputAudioMixerGroup, Is.Not.Null);
+        Assert.That(source.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
+        Assert.That(source.dopplerLevel, Is.Zero);
+        Assert.That(source.minDistance, Is.EqualTo(1.5f).Within(0.01f));
+        Assert.That(source.maxDistance, Is.EqualTo(14f).Within(0.01f));
+        Assert.That(AudioProfileType.GetProperty("FootstepSettings").GetValue(audioProfile), Is.Not.Null);
         Assert.That((float)behavior.GetType().GetProperty("MudballWindup").GetValue(behavior), Is.EqualTo(0.7f).Within(0.001f));
+    }
+
+    [Test]
+    public void ScoutAudioProfileIsOptionalOnBaseAndSharedWithMudball()
+    {
+        GameObject basePrefab = (GameObject)LoadAsset("Assets/Prefabs/New/NPC/NPC_Base.prefab", typeof(GameObject));
+        GameObject scoutPrefab = (GameObject)LoadAsset("Assets/Prefabs/New/NPC/NPC_BeaverScout.prefab", typeof(GameObject));
+        GameObject mudballPrefab = (GameObject)LoadAsset("Assets/Prefabs/New/NPC/BeaverScoutMudball.prefab", typeof(GameObject));
+        Component baseEmitter = basePrefab.GetComponent(AudioEmitterType);
+        Component scoutEmitter = scoutPrefab.GetComponent(AudioEmitterType);
+        Assert.That(baseEmitter, Is.Not.Null);
+        Assert.That(AudioEmitterType.GetProperty("Profile").GetValue(baseEmitter), Is.Null,
+            "NPC_Base must stay silent until a derived NPC is assigned a profile.");
+        Transform stepTransform = basePrefab.transform.Find("NPC Steps");
+        AudioSource stepSource = stepTransform != null ? stepTransform.GetComponent<AudioSource>() : null;
+        Assert.That(stepSource, Is.Not.Null);
+        Assert.That(stepTransform.parent, Is.EqualTo(basePrefab.transform));
+        Assert.That(stepSource.spatialBlend, Is.EqualTo(1f));
+        Assert.That(stepSource.rolloffMode, Is.EqualTo(AudioRolloffMode.Linear));
+        Assert.That(stepSource.minDistance, Is.EqualTo(1f).Within(0.01f));
+        Assert.That(stepSource.maxDistance, Is.EqualTo(8f).Within(0.01f));
+        Assert.That(stepSource.outputAudioMixerGroup, Is.Not.Null);
+        UnityEngine.Object scoutProfile = (UnityEngine.Object)AudioEmitterType.GetProperty("Profile").GetValue(scoutEmitter);
+        UnityEngine.Object mudballProfile = (UnityEngine.Object)MudballType.GetField("audioProfile", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(mudballPrefab.GetComponent(MudballType));
+        Assert.That(scoutProfile, Is.Not.Null);
+        Assert.That(mudballProfile, Is.EqualTo(scoutProfile));
+        Assert.That(mudballPrefab.GetComponent<AudioSource>(), Is.Null,
+            "Projectile audio must use its independent point source, not a component destroyed with the projectile.");
     }
 
     [UnityTest]
@@ -387,6 +427,13 @@ public sealed class BeaverScoutMudballPlayModeTests
             .GetValue(observerThrower), "observer windup cue");
         Assert.That((bool)ThrowType.GetField("hasActivePresentation", BindingFlags.Instance | BindingFlags.NonPublic)
             .GetValue(observerThrower), Is.True);
+        Component observerEmitter = observerScout.GetComponent(AudioEmitterType);
+        AudioSource observerAudioSource = (AudioSource)AudioEmitterType.GetField("windupSource", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(observerEmitter);
+        Assert.That(observerAudioSource.clip, Is.EqualTo((AudioClip)AudioProfileType.GetMethod("GetClip")
+            .Invoke(AudioEmitterType.GetProperty("Profile").GetValue(observerEmitter), new[] { Enum.Parse(AudioCueType, "Windup"), (object)0 })));
+        Assert.That(observerAudioSource.isPlaying, Is.True,
+            "An observer that sees the start of the active windup plays the profile cue.");
 
         lateJoinRoot = new GameObject("Scout windup late join manager");
         scope.Own(lateJoinRoot);
@@ -408,8 +455,9 @@ public sealed class BeaverScoutMudballPlayModeTests
             }
             return false;
         }, "late observer windup state");
-        AudioSource lateAudioSource = (AudioSource)ThrowType.GetField("windupAudioSource", BindingFlags.Instance | BindingFlags.NonPublic)
-            .GetValue(lateThrower);
+        Component lateEmitter = lateScout.GetComponent(AudioEmitterType);
+        AudioSource lateAudioSource = (AudioSource)AudioEmitterType.GetField("windupSource", BindingFlags.Instance | BindingFlags.NonPublic)
+            .GetValue(lateEmitter);
         Assert.That(lateAudioSource.isPlaying, Is.False,
             "A late observer receives the active animation phase without replaying the old cue.");
 
@@ -418,6 +466,8 @@ public sealed class BeaverScoutMudballPlayModeTests
             .GetValue(observerThrower)
             && !(bool)ThrowType.GetField("hasActivePresentation", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(lateThrower),
             "windup cancel state on observers");
+        Assert.That(observerAudioSource.isPlaying, Is.False, "Cancelling the replicated windup stops the profile cue on observers.");
+        Assert.That(lateAudioSource.isPlaying, Is.False, "Cancelling the replicated windup leaves late observers silent.");
     }
 
     [Test]
@@ -492,6 +542,7 @@ public sealed class BeaverScoutMudballPlayModeTests
         trigger.size = new Vector3(4f, 4f, 0.5f);
         waterTrigger.transform.position = offset + new Vector3(0f, 1f, 1.5f);
 
+        int splashAudioCount = CountSplashAudio();
         GameObject prefab = (GameObject)LoadAsset("Assets/Prefabs/New/NPC/BeaverScoutMudball.prefab",
             Type.GetType("UnityEngine.GameObject, UnityEngine.CoreModule"));
         UnityEngine.Object profile = LoadAsset("Assets/ScriptableObjectAssets/New/NPC/BeaverScoutMudImpulse.asset",
@@ -517,12 +568,38 @@ public sealed class BeaverScoutMudballPlayModeTests
             Assert.That(Mathf.Abs(applied.y), Is.LessThan(0.001f));
             Assert.That(ball == null || !ball.gameObject.activeInHierarchy, Is.True,
                 "The first solid collision consumes the projectile exactly once.");
+            Assert.That(CountSplashAudio(), Is.EqualTo(splashAudioCount + 1),
+                "A successful offline collision produces exactly one independent splash audio source.");
         }
         finally
         {
             if (ball != null) UnityEngine.Object.DestroyImmediate(ball.gameObject);
             UnityEngine.Object.DestroyImmediate(player);
             UnityEngine.Object.DestroyImmediate(waterTrigger);
+        }
+    }
+
+    [UnityTest]
+    public IEnumerator ExpiredMudballDoesNotCreateSplashAudio()
+    {
+        int splashAudioCount = CountSplashAudio();
+        GameObject prefab = (GameObject)LoadAsset("Assets/Prefabs/New/NPC/BeaverScoutMudball.prefab", typeof(GameObject));
+        Component ball = UnityEngine.Object.Instantiate(prefab, new Vector3(320f, 60f, 320f), Quaternion.identity)
+            .GetComponent(MudballType);
+        try
+        {
+            MudballType.GetMethod("Initialize").Invoke(ball, new object[] { Vector3.zero, null, 0.05f });
+            MudballType.GetMethod("Launch").Invoke(ball, new object[] { Vector3.zero });
+            float deadline = Time.realtimeSinceStartup + 0.4f;
+            while (ball != null && Time.realtimeSinceStartup < deadline) yield return null;
+            yield return null;
+            Assert.That(ball == null, Is.True, "The short-lived test projectile should expire.");
+            Assert.That(CountSplashAudio(), Is.EqualTo(splashAudioCount),
+                "Expiry despawns silently; only authoritative collision presents a splash cue.");
+        }
+        finally
+        {
+            if (ball != null) UnityEngine.Object.DestroyImmediate(ball.gameObject);
         }
     }
 
@@ -566,6 +643,8 @@ public sealed class BeaverScoutMudballPlayModeTests
             Physics.SyncTransforms();
             host.SetSingleton();
 
+            int splashAudioCount = CountSplashAudio();
+
             UnityEngine.Object profile = LoadAsset("Assets/ScriptableObjectAssets/New/NPC/BeaverScoutMudImpulse.asset",
                 Type.GetType("ExternalImpulseProfileSO, Assembly-CSharp"));
             Component ball = UnityEngine.Object.Instantiate(ballPrefab, offset + new Vector3(0f, 0.9f, 0f), Quaternion.identity)
@@ -590,10 +669,14 @@ public sealed class BeaverScoutMudballPlayModeTests
                 "owner receives the horizontal impulse");
             yield return Until(() => GetMud(remoteVictim.GetComponent(StatusControllerType)) > 0.14f,
                 "mud status replicates to remote owner");
+            yield return Until(() => CountSplashAudio() >= splashAudioCount + 2,
+                "collision splash audio is presented on host and remote owner");
             Assert.That(GetMud(victim.GetComponent(StatusControllerType)), Is.EqualTo(0.15f).Within(0.001f));
             Assert.That(GetMud(remoteVictim.GetComponent(StatusControllerType)), Is.EqualTo(0.15f).Within(0.001f));
             Assert.That(Mathf.Abs(((Vector3)ImpulseControllerType.GetProperty("CurrentExternalVelocity")
                 .GetValue(remoteVictim.GetComponent(ImpulseControllerType))).y), Is.LessThan(0.001f));
+            Assert.That(CountSplashAudio(), Is.EqualTo(splashAudioCount + 2),
+                "The authoritative collision RPC creates one independent point source per client.");
         }
         finally
         {
@@ -611,6 +694,14 @@ public sealed class BeaverScoutMudballPlayModeTests
 
     private static float GetMud(Component statuses) =>
         (float)StatusControllerType.GetProperty("MudAmount").GetValue(statuses);
+
+    private static int CountSplashAudio()
+    {
+        GameObject[] objects = UnityEngine.Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None);
+        int count = 0;
+        foreach (GameObject item in objects) if (item != null && item.name == "NPC Audio MudballSplash") count++;
+        return count;
+    }
 
     private static GameObject CreatePlayer(string name, Vector3 position)
     {

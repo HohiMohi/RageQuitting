@@ -44,6 +44,7 @@ public sealed class BeaverAttackSequenceController : NetworkBehaviour
     private bool agentStateCaptured;
     private bool capturedIsStopped;
     private float capturedStoppingDistance;
+    private NPCAudioEmitter audioEmitter;
 
     public bool IsRunning => active;
     public int LastPatternIndex => lastPatternIndex;
@@ -71,6 +72,7 @@ public sealed class BeaverAttackSequenceController : NetworkBehaviour
         }
 
         CancelSequence(false);
+        if (audioEmitter == null) TryGetComponent(out audioEmitter);
         primaryTarget = target;
         activePattern = pattern;
         lungeConfig = lunge;
@@ -320,6 +322,7 @@ public sealed class BeaverAttackSequenceController : NetworkBehaviour
         {
             Complete(false);
         }
+        else if (audioEmitter != null) audioEmitter.PlayConfirmedCue(NPCAudioCue.MeleeSnap);
     }
 
     private void HandlePatternImpact(
@@ -330,6 +333,8 @@ public sealed class BeaverAttackSequenceController : NetworkBehaviour
         {
             return;
         }
+
+        if (result.HitCount > 0 && audioEmitter != null) audioEmitter.PlayConfirmedCue(NPCAudioCue.MeleeHit);
 
         strikeIndex++;
         if (strikeIndex < activePattern.StrikeCount)
@@ -390,6 +395,7 @@ public sealed class BeaverAttackSequenceController : NetworkBehaviour
         {
             Complete(false);
         }
+        else if (audioEmitter != null) audioEmitter.PlayConfirmedCue(NPCAudioCue.LungeWhoosh);
     }
 
     private void HandleLungeImpact(NPCAttackController.AttackExecutionResult result)
@@ -398,6 +404,8 @@ public sealed class BeaverAttackSequenceController : NetworkBehaviour
         {
             return;
         }
+
+        if (result.HitCount > 0 && audioEmitter != null) audioEmitter.PlayConfirmedCue(NPCAudioCue.MeleeHit);
 
         lungeMovementActive = false;
         BeginRecovery(lungeConfig.RecoveryDuration);

@@ -52,6 +52,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         _rigidbody.isKinematic = false;
         _rigidbody.linearVelocity = Vector3.zero;
         _rigidbody.angularVelocity = Vector3.zero;
+        PlayCarryAudioPlacement(position);
         return true;
     }
 
@@ -110,6 +111,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         _rigidbody.angularVelocity = Vector3.zero;
         CompleteSinglePlacementClientRpc(position, rotation);
         ConfirmSinglePlacementReleaseClientRpc(CreateTargetClientRpcParams(holderClientId));
+        PlayCarryAudioPlacement(position);
         Physics.SyncTransforms();
         return true;
     }
@@ -131,6 +133,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
     private Rigidbody _rigidbody;
     private SharedCarryPhysicsBody _sharedCarryPhysicsBody;
     private SharedCarryCollisionController _sharedCarryCollisionController;
+    private CarryAudioEmitter carryAudioEmitter;
     private SingleCarryContactIsolation singleCarryContactIsolation;
     private readonly List<ulong> holderClientIds = new List<ulong>();
     private readonly Dictionary<ulong, int> holderAttachPointIndices = new Dictionary<ulong, int>();
@@ -195,6 +198,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         }
 
         playerInteraction.PickUpObject(gameObject, this);
+        PlayCarryAudioPickup();
         SetPickedUpState(true);
     }
 
@@ -217,7 +221,11 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
             return;
         }
 
+        bool wasHeld = isPickedUp;
+        int holdersBeforeRelease = GetCurrentHolderCount();
         SetPickedUpState(false);
+        if (wasHeld && holdersBeforeRelease <= 1 && externalCarryActor == null)
+            ArmCarryAudioImpact();
         ClearLocalSharedCarryState();
     }
 
@@ -252,6 +260,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         }
         _sharedCarryPhysicsBody = GetComponent<SharedCarryPhysicsBody>();
         _sharedCarryCollisionController = GetComponent<SharedCarryCollisionController>();
+        TryGetComponent(out carryAudioEmitter);
         singleCarryContactIsolation = new SingleCarryContactIsolation(transform);
         if (_sharedCarryCollisionController == null)
         {
@@ -295,6 +304,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
     {
         singleCarryContactIsolationNetwork.OnValueChanged -= SingleCarryContactIsolationNetwork_OnValueChanged;
         singleCarryContactIsolation?.Restore();
+        CancelCarryAudioImpact();
     }
 
     public MountableBridgeComponentSO GetMountableBridgeComponentSO()
@@ -366,7 +376,10 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
             NetworkObject.ChangeOwnership(NetworkManager.ServerClientId);
         }
 
+        bool firstExternalHolder = GetCurrentHolderCount() == 0;
         SetPickedUpState(true);
+        if (firstExternalHolder) PlayCarryAudioPickup();
+        else CancelCarryAudioImpact();
         if (IsNetworkSessionActive())
         {
             SetPickedUpStateClientRpc(true);
@@ -390,6 +403,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
 
             transform.SetPositionAndRotation(dropPosition, dropRotation);
             SetPickedUpState(false);
+            ArmCarryAudioImpact();
 
             if (IsNetworkSessionActive())
             {
@@ -408,6 +422,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         carryActor.ForceRelease(gameObject);
         transform.SetPositionAndRotation(dropPosition, dropRotation);
         SetPickedUpState(false);
+        ArmCarryAudioImpact();
 
         if (IsNetworkSessionActive())
         {
@@ -445,6 +460,26 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
     private bool IsNetworkSessionActive()
     {
         return NetworkManager.Singleton != null && NetworkManager.Singleton.IsListening && IsSpawned;
+    }
+
+    private void PlayCarryAudioPickup()
+    {
+        if (carryAudioEmitter != null) carryAudioEmitter.PlayPickup();
+    }
+
+    private void PlayCarryAudioPlacement(Vector3 position)
+    {
+        if (carryAudioEmitter != null) carryAudioEmitter.PlayPlacement(position);
+    }
+
+    private void ArmCarryAudioImpact()
+    {
+        if (carryAudioEmitter != null) carryAudioEmitter.ArmImpact();
+    }
+
+    private void CancelCarryAudioImpact()
+    {
+        if (carryAudioEmitter != null) carryAudioEmitter.CancelPendingImpact();
     }
 
     private void SetPickedUpState(bool pickedUp)
@@ -486,6 +521,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
 
     protected void OnDisable()
     {
+        CancelCarryAudioImpact();
         singleCarryContactIsolation?.Restore();
     }
 
@@ -611,6 +647,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
             RejectPickupClientRpc(SharedCarryPickupFailureReason.NoAvailableAnchor, CreateTargetClientRpcParams(ownerClientId));
             return false;
         }
+        bool firstHolder = GetCurrentHolderCount() == 0;
         holderClientIds.Add(ownerClientId);
         HeldComponentByClientId[ownerClientId] = this;
         holderAttachPointIndices[ownerClientId] = attachPointIndex;
@@ -639,6 +676,8 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         }
 
         SetPickedUpState(true);
+        if (firstHolder) PlayCarryAudioPickup();
+        else CancelCarryAudioImpact();
         if (ShouldUseServerDrivenCarry())
         {
             if (playerNetworkObject.TryGetComponent(out PlayerInteractionNew serverPlayerInteraction))
@@ -708,6 +747,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         }
 
         SetPickedUpState(false);
+        ArmCarryAudioImpact();
         CompleteDropClientRpc(dropPosition, dropRotation);
         if (!notifyReleasedHolder)
         {
@@ -1087,6 +1127,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         }
 
         ulong actorId = carryActor.ActorId;
+        bool firstHolder = GetCurrentHolderCount() == 0;
 
         npcHolderActorIds.Add(actorId);
         npcHolderActors[actorId] = carryActor;
@@ -1095,6 +1136,8 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
         npcHolderAttachLocalPoints[actorId] = attachLocalPoint;
 
         SetPickedUpState(true);
+        if (firstHolder) PlayCarryAudioPickup();
+        else CancelCarryAudioImpact();
         if (ShouldUseServerDrivenCarry())
         {
             _sharedCarryCollisionController.SetHolderCollisionIgnored(GetCarryActorRoot(carryActor), true);
@@ -1517,6 +1560,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
     }
     private void SetupLocalSharedCarryPickup(PlayerInteractionNew playerInteraction)
     {
+        bool firstHolder = GetCurrentHolderCount() == 0;
         if (!holderClientIds.Contains(NoHolderClientId))
         {
             if (GetCurrentHolderCount() == 0)
@@ -1535,6 +1579,8 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
             }
 
             holderClientIds.Add(NoHolderClientId);
+            if (firstHolder) PlayCarryAudioPickup();
+            else CancelCarryAudioImpact();
             holderAttachPointIndices[NoHolderClientId] = attachPointIndex;
             RefreshOccupiedAttachPointMask();
             holderAttachLocalPoints[NoHolderClientId] = attachLocalPoint;
@@ -1718,6 +1764,7 @@ public class MountableBridgeComponent : NetworkBehaviour, IPIckableNew, IInterac
 
     public void PrepareForMountingRemoval()
     {
+        CancelCarryAudioImpact();
         if (IsNetworkSessionActive())
         {
             if (IsServer)

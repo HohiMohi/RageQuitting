@@ -161,6 +161,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 3619494238778981573, guid: b0b8131b16d312346b7ea04406235dbf, type: 3}
       insertIndex: -1
       addedObject: {fileID: 3632765876620826809}
+    - targetCorrespondingSourceObject: {fileID: 3619494238778981573, guid: b0b8131b16d312346b7ea04406235dbf, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 7968593233013626434}
   m_SourcePrefab: {fileID: 100100000, guid: b0b8131b16d312346b7ea04406235dbf, type: 3}
 --- !u!4 &3187452543888606679 stripped
 Transform:
@@ -203,6 +206,26 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FootstepSurfaceOverride
   profile: {fileID: 11400000, guid: e551bcca60adf784992c4f2e62cbbd7d, type: 2}
+--- !u!114 &7968593233013626434
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4142331829999909174}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a37db67b21bc4699884c1205d0d94061, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CarryAudioEmitter
+  ShowTopMostFoldoutHeaderGroup: 1
+  profile: {fileID: 11400000, guid: 522b46131faae5d428b8ac14cda434b1, type: 2}
+  body: {fileID: 4668493371715825969}
+--- !u!54 &4668493371715825969 stripped
+Rigidbody:
+  m_CorrespondingSourceObject: {fileID: 5444381305991951554, guid: b0b8131b16d312346b7ea04406235dbf, type: 3}
+  m_PrefabInstance: {fileID: 812761260378441203}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1001 &5794562316112182659
 PrefabInstance:
   m_ObjectHideFlags: 0

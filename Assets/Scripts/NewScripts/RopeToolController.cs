@@ -20,6 +20,7 @@ public sealed class RopeToolController : NetworkBehaviour
     private readonly NetworkVariable<bool> blockedNetwork = new NetworkVariable<bool>();
     private readonly NetworkVariable<bool> hardLimitNetwork = new NetworkVariable<bool>();
     private readonly NetworkVariable<float> escapeProgressNetwork = new NetworkVariable<float>();
+    private readonly NetworkVariable<bool> reelAudioActiveNetwork = new NetworkVariable<bool>();
     private readonly NetworkVariable<RopePlayerConstraintSettings> playerConstraintSettingsNetwork =
         new NetworkVariable<RopePlayerConstraintSettings>();
 
@@ -54,6 +55,8 @@ public sealed class RopeToolController : NetworkBehaviour
     private bool deactivationRequested;
     private float nextActivationRequestAt;
     private float nextLengthSyncAt;
+    private bool localReelAudioActive;
+    private AudioSource ropeReelAudioSource;
 
     public static IReadOnlyCollection<RopeToolController> ActiveRopes => ActiveRopeSet;
     public RopeState CurrentState => IsNetworkActive ? stateNetwork.Value : localState;
@@ -111,7 +114,7 @@ public sealed class RopeToolController : NetworkBehaviour
         if (ReservedTargets.TryGetValue(attachedTarget.NetworkObjectId, out RopeToolController reserved) &&
             reserved != null && reserved.HasSimulationAuthority && reserved.ResolveTarget() == attachedTarget)
         {
-            reserved.ResetRope(false);
+            reserved.ResetRope(false, playUnclip: true);
             return true;
         }
 
@@ -119,7 +122,7 @@ public sealed class RopeToolController : NetworkBehaviour
         {
             if (rope == null || !rope.HasSimulationAuthority || rope.TargetKind == RopeTargetKind.None ||
                 rope.ResolveTarget() != attachedTarget) continue;
-            rope.ResetRope(false);
+            rope.ResetRope(false, playUnclip: true);
             return true;
         }
         return false;
@@ -148,6 +151,8 @@ public sealed class RopeToolController : NetworkBehaviour
         input.OnDropItem += HandleDropItem;
         inventory.OnSelectedItemChanged += HandleSelectedItemChanged;
         health.OnDownedStateChanged += HandleDownedStateChanged;
+        if (IsSpawned) ApplyReelAudioState(reelAudioActiveNetwork.Value);
+        else if (localReelAudioActive) ApplyReelAudioState(true);
     }
 
     private void OnDisable()
@@ -166,6 +171,7 @@ public sealed class RopeToolController : NetworkBehaviour
         if (health != null) health.OnDownedStateChanged -= HandleDownedStateChanged;
         ClearStaminaDrain();
         if (HasSimulationAuthority) ResetRope(true);
+        StopReelAudioLocally();
     }
 
     public override void OnNetworkSpawn()
@@ -174,7 +180,9 @@ public sealed class RopeToolController : NetworkBehaviour
         endpointNetworkId.OnValueChanged += HandleEndpointChanged;
         targetNetworkId.OnValueChanged += HandleTargetChanged;
         currentLengthNetwork.OnValueChanged += HandleLengthChanged;
+        reelAudioActiveNetwork.OnValueChanged += HandleReelAudioChanged;
         localLength = currentLengthNetwork.Value;
+        ApplyReelAudioState(reelAudioActiveNetwork.Value);
         RefreshSelectedItem(false);
     }
 
@@ -184,6 +192,8 @@ public sealed class RopeToolController : NetworkBehaviour
         endpointNetworkId.OnValueChanged -= HandleEndpointChanged;
         targetNetworkId.OnValueChanged -= HandleTargetChanged;
         currentLengthNetwork.OnValueChanged -= HandleLengthChanged;
+        reelAudioActiveNetwork.OnValueChanged -= HandleReelAudioChanged;
+        StopReelAudioLocally();
         if (IsServer) ResetRope(true);
     }
 
@@ -386,7 +396,11 @@ public sealed class RopeToolController : NetworkBehaviour
 
     private void Simulate(float deltaTime)
     {
-        if (profile == null) return;
+        if (profile == null)
+        {
+            SetReelAudioActive(false);
+            return;
+        }
 
         if (TargetKind != RopeTargetKind.None && ResolveTarget() == null)
         {
@@ -415,16 +429,15 @@ public sealed class RopeToolController : NetworkBehaviour
             if (TargetKind == RopeTargetKind.None)
             {
                 ClearStaminaDrain();
-                if (!IsBlocked)
-                {
-                    TryShortenRope(profile.emptyEndpointReelSpeed, deltaTime, 0f);
-                }
+                bool shortened = !IsBlocked && TryShortenRope(profile.emptyEndpointReelSpeed, deltaTime, 0f);
+                SetReelAudioActive(shortened);
             }
             else
             {
+                bool shortened = false;
                 if (stamina.CurrentStamina > 0.001f && !IsBlocked)
                 {
-                    bool shortened = TryShortenRope(profile.attachedTargetReelSpeed, deltaTime, profile.minimumLength);
+                    shortened = TryShortenRope(profile.attachedTargetReelSpeed, deltaTime, profile.minimumLength);
                     float drain = shortened ? NormalizedTension * profile.maximumReelingStaminaDrain : 0f;
                     stamina.SetAuthoritativeDrainSource(StaminaDrainSource.RopeReeling, drain);
                 }
@@ -434,6 +447,7 @@ public sealed class RopeToolController : NetworkBehaviour
                     SetState(GetBaseDeployedState());
                 }
                 else ClearStaminaDrain();
+                SetReelAudioActive(shortened);
             }
         }
         else
@@ -818,6 +832,7 @@ public sealed class RopeToolController : NetworkBehaviour
         SetLength(Vector3.Distance(RopeStartPosition, RopeEndPosition));
         DestroyEndpoint();
         SetState(RopeState.Attached);
+        PublishAcceptedRopeCue(RopeActionAudioCue.Latch, RopeEndPosition);
     }
 
     private Vector3 localTargetPoint;
@@ -854,10 +869,13 @@ public sealed class RopeToolController : NetworkBehaviour
         DestroyEndpoint();
         SpawnEndpoint(spawnPosition, Vector3.zero, true);
         SetState(RopeState.Loose);
+        PublishAcceptedRopeCue(RopeActionAudioCue.Unclip, spawnPosition);
     }
 
-    private void ResetRope(bool inactive)
+    private void ResetRope(bool inactive, bool playUnclip = false)
     {
+        bool wasAttached = playUnclip && TargetKind != RopeTargetKind.None && ResolveTarget() != null;
+        Vector3 releasePosition = wasAttached ? RopeEndPosition : default;
         ClearStaminaDrain();
         ReleaseTargetReservation();
         DestroyEndpoint();
@@ -884,6 +902,7 @@ public sealed class RopeToolController : NetworkBehaviour
             ? default
             : CreatePlayerConstraintSettings(profile));
         SetState(inactive || profile == null ? RopeState.Inactive : RopeState.Ready);
+        if (wasAttached) PublishAcceptedRopeCue(RopeActionAudioCue.Unclip, releasePosition);
     }
 
     private void ClearTarget()
@@ -951,6 +970,7 @@ public sealed class RopeToolController : NetworkBehaviour
         SetLength(Mathf.Lerp(minimumThrowLength, profile.maximumLength, Mathf.Clamp01(normalizedCharge)));
         SpawnEndpoint(RopeStartPosition + direction * 0.25f, direction * speed);
         SetState(endpoint != null ? RopeState.Flying : RopeState.Ready);
+        if (endpoint != null) PublishAcceptedRopeCue(RopeActionAudioCue.Throw, RopeStartPosition);
     }
 
     private Vector3 GetThrowDirection()
@@ -1009,7 +1029,7 @@ public sealed class RopeToolController : NetworkBehaviour
         }
         if (action == RopeInputAction.Deactivate)
         {
-            ResetRope(true);
+            ResetRope(true, playUnclip: true);
             return;
         }
         if (profile == null) RefreshSelectedItem(false);
@@ -1161,6 +1181,80 @@ public sealed class RopeToolController : NetworkBehaviour
     {
         localState = value;
         if (IsNetworkActive && IsServer) stateNetwork.Value = value;
+        if (value != RopeState.Reeling) SetReelAudioActive(false);
+    }
+
+    private void SetReelAudioActive(bool active)
+    {
+        if (IsNetworkActive)
+        {
+            if (!IsServer || reelAudioActiveNetwork.Value == active) return;
+            reelAudioActiveNetwork.Value = active;
+            return;
+        }
+        if (localReelAudioActive == active) return;
+        localReelAudioActive = active;
+        ApplyReelAudioState(active);
+    }
+
+    private void HandleReelAudioChanged(bool previous, bool current)
+    {
+        ApplyReelAudioState(current);
+    }
+
+    private void ApplyReelAudioState(bool active)
+    {
+#if UNITY_SERVER
+        StopReelAudioLocally();
+#else
+        if (active && isActiveAndEnabled && gameObject.activeInHierarchy
+            && (!IsSpawned || IsClient)) ToolSpecialActionAudio.StartRopeReel(GetRopeReelAudioSource());
+        else StopReelAudioLocally();
+#endif
+    }
+
+    private void StopReelAudioLocally() => ToolSpecialActionAudio.StopLoop(ropeReelAudioSource);
+
+    private AudioSource GetRopeReelAudioSource()
+    {
+        if (ropeReelAudioSource != null) return ropeReelAudioSource;
+        EnsureHandAnchor();
+        Transform child = ropeHandAnchor.Find("Rope Reeling Audio");
+        if (child == null)
+        {
+            GameObject emitter = new("Rope Reeling Audio");
+            child = emitter.transform;
+            child.SetParent(ropeHandAnchor, false);
+        }
+        ropeReelAudioSource = child.GetComponent<AudioSource>();
+        if (ropeReelAudioSource == null) ropeReelAudioSource = child.gameObject.AddComponent<AudioSource>();
+        return ropeReelAudioSource;
+    }
+
+    private void PublishAcceptedRopeCue(RopeActionAudioCue cue, Vector3 position)
+    {
+        if (IsNetworkActive)
+        {
+            if (IsServer) PlayAcceptedRopeCueClientRpc(cue, position);
+            return;
+        }
+        PlayAcceptedRopeCue(cue, position);
+    }
+
+    [ClientRpc]
+    private void PlayAcceptedRopeCueClientRpc(RopeActionAudioCue cue, Vector3 position)
+    {
+        PlayAcceptedRopeCue(cue, position);
+    }
+
+    private static void PlayAcceptedRopeCue(RopeActionAudioCue cue, Vector3 position)
+    {
+        switch (cue)
+        {
+            case RopeActionAudioCue.Throw: ToolSpecialActionAudio.PlayRopeThrow(position); break;
+            case RopeActionAudioCue.Latch: ToolSpecialActionAudio.PlayRopeLatch(position); break;
+            case RopeActionAudioCue.Unclip: ToolSpecialActionAudio.PlayRopeUnclip(position); break;
+        }
     }
 
     private static RopePlayerConstraintSettings CreatePlayerConstraintSettings(RopeToolProfileSO sourceProfile)
@@ -1494,5 +1588,12 @@ public sealed class RopeToolController : NetworkBehaviour
         CancelCharge,
         Detach,
         Deactivate
+    }
+
+    private enum RopeActionAudioCue : byte
+    {
+        Throw,
+        Latch,
+        Unclip
     }
 }

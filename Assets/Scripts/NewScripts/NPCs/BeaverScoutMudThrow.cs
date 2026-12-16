@@ -32,8 +32,6 @@ public sealed class BeaverScoutMudThrow : NetworkBehaviour
 {
     [SerializeField] private Transform releasePoint;
     [SerializeField] private AnimationClip windupAnimationClip;
-    [SerializeField] private AudioSource windupAudioSource;
-    [SerializeField] private AudioClip windupCue;
     [SerializeField, Min(0.05f)] private float horizontalSpeed = 12f;
     [SerializeField, Min(0.05f)] private float minimumFlightTime = 0.25f;
     [SerializeField, Min(0.05f)] private float projectileLifetime = 3f;
@@ -59,6 +57,7 @@ public sealed class BeaverScoutMudThrow : NetworkBehaviour
             NetworkVariableReadPermission.Everyone,
             NetworkVariableWritePermission.Server);
     private NPCAnimationController animationController;
+    private NPCAudioEmitter audioEmitter;
     private int nextLocalPresentationSequence;
     private int activeAnimationToken;
     private int lastPresentedSequence;
@@ -207,6 +206,7 @@ public sealed class BeaverScoutMudThrow : NetworkBehaviour
         if (manager != null && manager.IsListening && !networkObject.IsSpawned)
             networkObject.Spawn(true);
         ball.Launch(velocity);
+        if (audioEmitter != null) audioEmitter.PlayConfirmedCue(NPCAudioCue.MudballThrow);
         return true;
     }
 
@@ -255,6 +255,7 @@ public sealed class BeaverScoutMudThrow : NetworkBehaviour
         if (brain == null) TryGetComponent(out brain);
         if (agent == null) TryGetComponent(out agent);
         if (animationController == null) TryGetComponent(out animationController);
+        if (audioEmitter == null) TryGetComponent(out audioEmitter);
     }
 
     private void BeginWindupPresentation(float duration)
@@ -341,12 +342,7 @@ public sealed class BeaverScoutMudThrow : NetworkBehaviour
             ? animationController.PlayScopedOneShot(windupAnimationClip, animationSpeed, elapsed)
             : 0;
 
-        if (playCue && windupAudioSource != null && windupCue != null)
-        {
-            windupAudioSource.Stop();
-            windupAudioSource.clip = windupCue;
-            windupAudioSource.Play();
-        }
+        if (playCue && audioEmitter != null && audioEmitter.Profile != null) audioEmitter.BeginWindup();
     }
 
     private void StopWindupPresentation()
@@ -358,10 +354,7 @@ public sealed class BeaverScoutMudThrow : NetworkBehaviour
 
         activeAnimationToken = 0;
         hasActivePresentation = false;
-        if (windupAudioSource != null && windupAudioSource.isPlaying)
-        {
-            windupAudioSource.Stop();
-        }
+        if (audioEmitter != null) audioEmitter.StopWindup();
     }
 
     private bool IsNetworkSessionActive => IsSpawned && NetworkManager != null && NetworkManager.IsListening;
