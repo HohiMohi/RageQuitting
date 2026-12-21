@@ -19,17 +19,25 @@ public class MultiplayerRoomManager : NetworkBehaviour
 
     [Header("UI Panels")]
     [SerializeField] private GameObject mainPanel;
+    [SerializeField] private GameObject enterCodePanel;
     [SerializeField] private GameObject lobbyPanel;
 
     [Header("Main Panel UI")]
     [SerializeField] private TMP_Text statusText;
     [SerializeField] private Button createRoomButton;
+    [SerializeField] private Button enterCodeButton;
+    [SerializeField] private Button mainBackButton;
+
+    [Header("Enter Code Panel UI")]
     [SerializeField] private TMP_InputField joinCodeInputField;
     [SerializeField] private Button joinRoomButton;
+    [SerializeField] private Button enterCodeBackButton;
 
     [Header("Lobby Panel UI")]
+    [SerializeField] private TMP_Text lobbyTitleText;
     [SerializeField] private TMP_Text lobbyCodeText;
     [SerializeField] private Button leaveRoomButton;
+    [SerializeField] private Button lobbyBackButton;
     [SerializeField] private Button copyCodeButton;
     [FormerlySerializedAs("startGameButton")]
     [SerializeField] private Button startFppSceneButton;
@@ -44,6 +52,10 @@ public class MultiplayerRoomManager : NetworkBehaviour
     private const int MIN_JOIN_CODE_LENGTH = 6;
     private const int MAX_JOIN_CODE_LENGTH = 12;
     private const string RELAY_JOIN_CODE_ALPHABET = "6789BCDFGHJKLMNPQRTW";
+    private const string HOST_LOBBY_TITLE = "CREATE ROOM";
+    private const string CLIENT_LOBBY_TITLE = "ROOM";
+    private static readonly Color OccupiedSlotColor = new Color32(0xD9, 0xD9, 0xD9, 0xFF);
+    private static readonly Color WaitingSlotColor = new Color32(0xD9, 0xD9, 0xD9, 0xB4);
     private readonly NetworkList<ulong> connectedPlayerIds = new NetworkList<ulong>();
 
     public IReadOnlyList<ulong> ConnectedPlayerIds
@@ -75,16 +87,19 @@ public class MultiplayerRoomManager : NetworkBehaviour
 
     private async void Start()
     {
-        // Deactivate lobby panel, activate main panel
-        mainPanel.SetActive(true);
-        lobbyPanel.SetActive(false);
+        ShowPanel(mainPanel);
 
         // Set up buttons
         createRoomButton.onClick.AddListener(OnCreateRoomClicked);
+        if (enterCodeButton != null) enterCodeButton.onClick.AddListener(OnEnterCodeClicked);
+        if (mainBackButton != null) mainBackButton.onClick.AddListener(OnMainBackClicked);
+        if (enterCodeBackButton != null) enterCodeBackButton.onClick.AddListener(OnEnterCodeBackClicked);
         joinRoomButton.onClick.AddListener(OnJoinRoomClicked);
         joinCodeInputField.characterLimit = MAX_JOIN_CODE_LENGTH;
         joinCodeInputField.onValueChanged.AddListener(OnJoinCodeChanged);
+        joinCodeInputField.onSubmit.AddListener(OnJoinCodeSubmitted);
         leaveRoomButton.onClick.AddListener(OnLeaveRoomClicked);
+        if (lobbyBackButton != null) lobbyBackButton.onClick.AddListener(OnLeaveRoomClicked);
         copyCodeButton.onClick.AddListener(OnCopyCodeClicked);
         startFppSceneButton.onClick.AddListener(OnStartFppSceneClicked);
         if (startTutorialSceneButton != null)
@@ -203,10 +218,7 @@ public class MultiplayerRoomManager : NetworkBehaviour
             NetworkManager.Singleton.StartHost();
 
             // Set UI Status
-            lobbyCodeText.text = currentRoomCode;
-            mainPanel.SetActive(false);
-            lobbyPanel.SetActive(true);
-            UpdatePlayerSlots();
+            ShowLobby();
         }
         catch (Exception ex)
         {
@@ -244,10 +256,7 @@ public class MultiplayerRoomManager : NetworkBehaviour
             NetworkManager.Singleton.StartClient();
 
             // Set UI Status
-            lobbyCodeText.text = currentRoomCode;
-            mainPanel.SetActive(false);
-            lobbyPanel.SetActive(true);
-            UpdatePlayerSlots();
+            ShowLobby();
         }
         catch (RelayServiceException ex)
         {
@@ -269,11 +278,67 @@ public class MultiplayerRoomManager : NetworkBehaviour
             NetworkManager.Singleton.Shutdown();
         }
 
-        lobbyPanel.SetActive(false);
-        mainPanel.SetActive(true);
+        ShowPanel(mainPanel);
         joinCodeInputField.text = "";
         statusText.text = "Disconnected from room.";
         SetButtonsInteractable(true);
+    }
+
+    private void OnEnterCodeClicked()
+    {
+        if (enterCodePanel == null)
+        {
+            return;
+        }
+
+        ShowPanel(enterCodePanel);
+        joinCodeInputField.ActivateInputField();
+    }
+
+    private void OnEnterCodeBackClicked()
+    {
+        ShowPanel(mainPanel);
+    }
+
+    private void OnJoinCodeSubmitted(string value)
+    {
+        if (joinRoomButton.interactable && joinRoomButton.gameObject.activeInHierarchy)
+        {
+            OnJoinRoomClicked();
+        }
+    }
+
+    private void OnMainBackClicked()
+    {
+        // The multiplayer start screen is the first scene, so "Back" leaves the game.
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.ExitPlaymode();
+#else
+        Application.Quit();
+#endif
+    }
+
+    private void ShowLobby()
+    {
+        lobbyCodeText.text = currentRoomCode;
+        if (lobbyTitleText != null)
+        {
+            bool isHost = NetworkManager.Singleton != null && NetworkManager.Singleton.IsHost;
+            lobbyTitleText.text = isHost ? HOST_LOBBY_TITLE : CLIENT_LOBBY_TITLE;
+        }
+
+        ShowPanel(lobbyPanel);
+        UpdatePlayerSlots();
+    }
+
+    private void ShowPanel(GameObject panel)
+    {
+        mainPanel.SetActive(panel == mainPanel);
+        if (enterCodePanel != null)
+        {
+            enterCodePanel.SetActive(panel == enterCodePanel);
+        }
+        lobbyPanel.SetActive(panel == lobbyPanel);
     }
 
     private void OnCopyCodeClicked()
@@ -392,8 +457,8 @@ public class MultiplayerRoomManager : NetworkBehaviour
         // Clear all slots
         for (int i = 0; i < playerSlotTexts.Length; i++)
         {
-            playerSlotTexts[i].text = "Waiting for player...";
-            playerSlotTexts[i].color = new Color(0.6f, 0.6f, 0.6f, 0.5f);
+            playerSlotTexts[i].text = $"{i + 1}. Waiting for player...";
+            playerSlotTexts[i].color = WaitingSlotColor;
         }
 
         int maxSlots = Mathf.Min(connectedPlayerIds.Count, playerSlotTexts.Length);
@@ -413,8 +478,8 @@ public class MultiplayerRoomManager : NetworkBehaviour
                 + (isLocal ? " <color=#55DD77>(You)</color>" : string.Empty);
             string coloredName = $"<color=#{ColorUtility.ToHtmlStringRGB(nameColor)}>{displayName}</color>";
             playerSlotTexts[i].richText = true;
-            playerSlotTexts[i].text = coloredName + indicators;
-            playerSlotTexts[i].color = Color.white;
+            playerSlotTexts[i].text = $"{i + 1}. " + coloredName + indicators;
+            playerSlotTexts[i].color = OccupiedSlotColor;
         }
 
         bool hostCanStart = NetworkManager.Singleton.IsHost;

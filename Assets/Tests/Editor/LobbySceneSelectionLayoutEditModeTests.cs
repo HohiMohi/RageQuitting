@@ -11,6 +11,12 @@ public sealed class LobbySceneSelectionLayoutEditModeTests
 {
     private const string LobbyScenePath = "Assets/Scenes/MultiplayerStartScene.unity";
     private const string ActionGroupName = "SceneSelectionButtonStack";
+    private const string LobbyFontPath = "Assets/Art/UI/MultiplayerLobby/Fonts/Ribeye SDF.asset";
+    private static readonly Vector2 ReferenceResolution = new Vector2(1920f, 1080f);
+    private static readonly Vector2[] ScreenSizes =
+    {
+        new Vector2(1920f, 1080f), new Vector2(2560f, 1080f), new Vector2(1280f, 1024f)
+    };
 
     private Scene previewScene;
 
@@ -47,7 +53,6 @@ public sealed class LobbySceneSelectionLayoutEditModeTests
 
         string[] expectedNames =
         {
-            "LeaveRoomButton",
             "StartFppSceneButton",
             "StartTutorialSceneButton",
             "StartDeckAreaSceneButton"
@@ -64,29 +69,13 @@ public sealed class LobbySceneSelectionLayoutEditModeTests
             "LobbyPanel must follow the Canvas height as the aspect ratio changes.");
 
         Transform canvas = panel.parent;
-        Type canvasScalerType = RequireType("UnityEngine.UI.CanvasScaler, UnityEngine.UI");
-        Component canvasScaler = canvas.GetComponent(canvasScalerType);
-        Assert.That(canvasScaler, Is.Not.Null);
-        Vector2 referenceResolution = ReadProperty<Vector2>(canvasScaler, "referenceResolution");
-        Assert.That(referenceResolution, Is.EqualTo(new Vector2(1920f, 1080f)));
-        Assert.That(ReadProperty<float>(canvasScaler, "matchWidthOrHeight"), Is.EqualTo(0f),
-            "The preview fixture must verify the project's width-based Canvas scaling.");
+        RectTransform canvasRect = PrepareControlledCanvas(canvas);
 
-        Canvas canvasComponent = canvas.GetComponent<Canvas>();
-        Assert.That(canvasComponent, Is.Not.Null);
-        ((Behaviour)canvasScaler).enabled = false;
-        canvasComponent.renderMode = RenderMode.WorldSpace;
-        var canvasRect = (RectTransform)canvasComponent.transform;
-        canvasRect.anchorMin = new Vector2(0.5f, 0.5f);
-        canvasRect.anchorMax = new Vector2(0.5f, 0.5f);
-        canvasRect.pivot = new Vector2(0.5f, 0.5f);
-        canvasRect.anchoredPosition = Vector2.zero;
-        canvasRect.localScale = Vector3.one;
-
-        foreach (Vector2 aspect in new[] { new Vector2(1920f, 1080f), new Vector2(2560f, 1080f) })
+        foreach (Vector2 aspect in ScreenSizes)
         {
-            float logicalHeight = aspect.y * (referenceResolution.x / aspect.x);
-            canvasRect.sizeDelta = new Vector2(referenceResolution.x, logicalHeight);
+            Vector2 logicalSize = ExpandedLogicalSize(aspect);
+            float logicalHeight = logicalSize.y;
+            canvasRect.sizeDelta = logicalSize;
             RebuildLayout(stackRect);
             Assert.That(canvasRect.rect.height, Is.EqualTo(logicalHeight).Within(0.01f));
             Assert.That(panelRect.rect.height, Is.EqualTo(logicalHeight).Within(0.01f),
@@ -100,7 +89,8 @@ public sealed class LobbySceneSelectionLayoutEditModeTests
 
             foreach (string lobbyContentName in new[]
             {
-                "PlayerSlotsContainer", "LobbyTitleText", "LobbyCodeText", "CopyCodeButton"
+                "PlayerSlotsContainer", "LobbyTitleText", "LobbyCodeText", "CopyCodeButton",
+                "LeaveRoomButton", "LobbyBackButton"
             })
             {
                 Rect lobbyContent = GetRectInLocalSpace(panelRect,
@@ -115,8 +105,8 @@ public sealed class LobbySceneSelectionLayoutEditModeTests
                 var buttonRect = (RectTransform)buttons[i];
                 Component element = buttonRect.GetComponent(layoutElementType);
                 Assert.That(element, Is.Not.Null, $"{buttons[i].name} needs a LayoutElement.");
-                Assert.That(ReadProperty<float>(element, "preferredWidth"), Is.EqualTo(280f));
-                Assert.That(ReadProperty<float>(element, "preferredHeight"), Is.EqualTo(70f));
+                Assert.That(ReadProperty<float>(element, "preferredWidth"), Is.EqualTo(340f));
+                Assert.That(ReadProperty<float>(element, "preferredHeight"), Is.EqualTo(110f));
                 localRects[i] = GetRectInLocalSpace(panelRect, buttonRect);
                 AssertRectContained(panelRect.rect, localRects[i],
                     $"{buttons[i].name} must fit LobbyPanel at {aspect.x:0}×{aspect.y:0}.");
@@ -161,8 +151,41 @@ public sealed class LobbySceneSelectionLayoutEditModeTests
         Assert.That(ReadLabel(tutorialButton), Is.EqualTo("Tutorial"));
         Assert.That(ReadLabel(deckButton), Is.EqualTo("Tutorial — cięcie płyt"));
         UnityEngine.Object font = ReadProperty<UnityEngine.Object>(FindText(deckButton), "font");
-        Assert.That(AssetDatabase.GetAssetPath(font),
-            Is.EqualTo("Assets/Experiments/BridgeDeckAreaV1/Profiles/DeckAreaUiFontBaked.asset"));
+        Assert.That(AssetDatabase.GetAssetPath(font), Is.EqualTo(LobbyFontPath));
+        MethodInfo hasCharacters = font.GetType().GetMethod("HasCharacters", new[] { typeof(string) });
+        Assert.That(hasCharacters, Is.Not.Null);
+        Assert.That((bool)hasCharacters.Invoke(font, new object[] { "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ" }), Is.True,
+            "The lobby font must bake Polish glyphs for scene labels and nicknames.");
+    }
+
+    [Test]
+    public void LobbyCanvasKeepsTheFullFigmaFrameVisibleAndEveryScreenIsWired()
+    {
+        Transform panel = Find(previewScene, "LobbyPanel");
+        Component canvasScaler = panel.parent.GetComponent(RequireType("UnityEngine.UI.CanvasScaler, UnityEngine.UI"));
+        Assert.That(ReadProperty<Vector2>(canvasScaler, "referenceResolution"), Is.EqualTo(ReferenceResolution));
+        Assert.That(ReadProperty<object>(canvasScaler, "screenMatchMode").ToString(), Is.EqualTo("Expand"),
+            "The 1920×1080 Figma frame must stay fully visible on every aspect ratio.");
+
+        var roomSerialized = new SerializedObject(Find(previewScene, "MultiplayerRoomManager")
+            .GetComponent(RequireType("MultiplayerRoomManager, Assembly-CSharp")));
+        Assert.That(roomSerialized.FindProperty("enterCodePanel").objectReferenceValue,
+            Is.SameAs(Find(previewScene, "EnterCodePanel").gameObject));
+        foreach (string property in new[]
+        {
+            "mainPanel", "lobbyPanel", "statusText", "createRoomButton", "enterCodeButton", "mainBackButton",
+            "joinCodeInputField", "joinRoomButton", "enterCodeBackButton", "lobbyTitleText", "lobbyCodeText",
+            "leaveRoomButton", "lobbyBackButton", "copyCodeButton"
+        })
+        {
+            Assert.That(roomSerialized.FindProperty(property).objectReferenceValue, Is.Not.Null,
+                $"MultiplayerRoomManager.{property} must be assigned.");
+        }
+
+        Transform enterCodePanel = Find(previewScene, "EnterCodePanel");
+        Assert.That(Find(previewScene, "JoinCodeInputField").IsChildOf(enterCodePanel), Is.True);
+        Assert.That(Find(previewScene, "JoinRoomButton").IsChildOf(enterCodePanel), Is.True);
+        Assert.That(enterCodePanel.gameObject.activeSelf, Is.False, "The enter-code screen opens from the main screen.");
     }
 
     [Test]
@@ -209,35 +232,53 @@ public sealed class LobbySceneSelectionLayoutEditModeTests
         RectTransform panelRect = (RectTransform)panel;
         RectTransform slots = (RectTransform)panel.Find("PlayerSlotsContainer");
         RectTransform stack = (RectTransform)panel.Find(ActionGroupName);
-        Transform canvas = panel.parent;
-        Canvas canvasComponent = canvas.GetComponent<Canvas>();
-        var canvasRect = (RectTransform)canvasComponent.transform;
-        Component scaler = canvas.GetComponent(RequireType("UnityEngine.UI.CanvasScaler, UnityEngine.UI"));
-        Vector2 referenceResolution = ReadProperty<Vector2>(scaler, "referenceResolution");
-        ((Behaviour)scaler).enabled = false;
-        canvasComponent.renderMode = RenderMode.WorldSpace;
-        canvasRect.anchorMin = canvasRect.anchorMax = new Vector2(.5f, .5f);
-        canvasRect.pivot = new Vector2(.5f, .5f);
-        canvasRect.anchoredPosition = Vector2.zero;
-        canvasRect.localScale = Vector3.one;
+        RectTransform leaveButton = (RectTransform)panel.Find("LeaveRoomButton");
+        Assert.That(leaveButton, Is.Not.Null);
+        RectTransform canvasRect = PrepareControlledCanvas(panel.parent);
 
         Type lobbyUiType = RequireType("PlayerNicknameLobbyUI, Assembly-CSharp");
         MethodInfo calculate = lobbyUiType.GetMethod("CalculateNicknameRowRect", BindingFlags.Public | BindingFlags.Static);
         Assert.That(calculate, Is.Not.Null);
 
-        foreach (Vector2 aspect in new[] { new Vector2(1920f, 1080f), new Vector2(2560f, 1080f) })
+        foreach (Vector2 aspect in ScreenSizes)
         {
-            float logicalHeight = aspect.y * (referenceResolution.x / aspect.x);
-            canvasRect.sizeDelta = new Vector2(referenceResolution.x, logicalHeight);
+            canvasRect.sizeDelta = ExpandedLogicalSize(aspect);
             RebuildLayout(panelRect);
             Bounds bounds = RectTransformUtility.CalculateRelativeRectTransformBounds(panelRect, slots);
             Rect slotsBounds = new Rect(bounds.min.x, bounds.min.y, bounds.size.x, bounds.size.y);
             Rect row = (Rect)calculate.Invoke(null, new object[] { slotsBounds });
             Rect buttonStack = GetRectInLocalSpace(panelRect, stack);
+            Rect leave = GetRectInLocalSpace(panelRect, leaveButton);
             AssertRectContained(panelRect.rect, row, $"The 600×92 nickname row must fit at {aspect.x:0}×{aspect.y:0}.");
+            AssertRectContained(panelRect.rect, leave, $"Leave Room must fit at {aspect.x:0}×{aspect.y:0}.");
             Assert.That(row.Overlaps(slotsBounds), Is.False, "Nickname entry must sit below the connected-player slots.");
             Assert.That(row.Overlaps(buttonStack), Is.False, "Nickname entry must not cover the scene-selection buttons.");
+            Assert.That(row.Overlaps(leave), Is.False, "Nickname entry must not cover the Leave Room button.");
         }
+    }
+
+    // Disables the CanvasScaler and drives the Canvas size directly, the way CanvasScaler's Expand mode would.
+    private static RectTransform PrepareControlledCanvas(Transform canvas)
+    {
+        Component scaler = canvas.GetComponent(RequireType("UnityEngine.UI.CanvasScaler, UnityEngine.UI"));
+        Assert.That(scaler, Is.Not.Null);
+        Assert.That(ReadProperty<Vector2>(scaler, "referenceResolution"), Is.EqualTo(ReferenceResolution));
+        Canvas canvasComponent = canvas.GetComponent<Canvas>();
+        Assert.That(canvasComponent, Is.Not.Null);
+        ((Behaviour)scaler).enabled = false;
+        canvasComponent.renderMode = RenderMode.WorldSpace;
+        var canvasRect = (RectTransform)canvasComponent.transform;
+        canvasRect.anchorMin = canvasRect.anchorMax = new Vector2(.5f, .5f);
+        canvasRect.pivot = new Vector2(.5f, .5f);
+        canvasRect.anchoredPosition = Vector2.zero;
+        canvasRect.localScale = Vector3.one;
+        return canvasRect;
+    }
+
+    private static Vector2 ExpandedLogicalSize(Vector2 screen)
+    {
+        float scale = Mathf.Min(screen.x / ReferenceResolution.x, screen.y / ReferenceResolution.y);
+        return screen / scale;
     }
 
     private static Rect GetRectInLocalSpace(RectTransform localSpace, RectTransform target)

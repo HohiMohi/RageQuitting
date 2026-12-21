@@ -205,7 +205,7 @@ public sealed class BridgeDeckAreaV1AuthoringTests
         Component text = buttonTransform.GetComponentInChildren(textType, true);
         Assert.That(GetProperty(text, "text"), Is.EqualTo("Tutorial — cięcie płyt"));
         UnityEngine.Object labelFont = GetProperty(text, "font") as UnityEngine.Object;
-        Assert.That(AssetDatabase.GetAssetPath(labelFont), Is.EqualTo("Assets/Experiments/BridgeDeckAreaV1/Profiles/DeckAreaUiFontBaked.asset"));
+        Assert.That(AssetDatabase.GetAssetPath(labelFont), Is.EqualTo("Assets/Art/UI/MultiplayerLobby/Fonts/Ribeye SDF.asset"));
         Assert.That(GetProperty(labelFont, "atlasPopulationMode").ToString(), Is.EqualTo("Static"));
         var bakedCharacters = new HashSet<uint>();
         foreach (object character in (IEnumerable)GetProperty(labelFont, "characterTable"))
