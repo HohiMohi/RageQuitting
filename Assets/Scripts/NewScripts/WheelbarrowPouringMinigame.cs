@@ -16,6 +16,7 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
     [SerializeField] private Transform soloPlayerAnchor;
     [SerializeField] private WheelbarrowPourGripInteraction leftGrip;
     [SerializeField] private WheelbarrowPourGripInteraction rightGrip;
+    [SerializeField, Min(0f)] private float warningHysteresis = 0.02f;
 
     private readonly NetworkVariable<byte> stateNetwork = new NetworkVariable<byte>((byte)WheelbarrowPouringState.Inactive);
     private readonly NetworkVariable<ulong> leftPlayerNetwork = new NetworkVariable<ulong>(NoPlayer);
@@ -37,6 +38,8 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
     private bool criticalFailureSequenceCancelled;
     private bool criticalFailureConcreteConsumed;
     private int criticalFailureConcreteLoadsBefore;
+    private bool warningArmed = true;
+    private WheelbarrowAudioEmitter pourEmitter;
 
     public WheelbarrowPouringState State => IsNetworkActive ? (WheelbarrowPouringState)stateNetwork.Value : localState;
     public ulong LeftPlayer => IsNetworkActive ? leftPlayerNetwork.Value : localLeftPlayer;
@@ -59,6 +62,7 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
     }
     public override void OnNetworkDespawn()
     {
+        StopPourAudio();
         if (HasAuthority && (criticalFailureSequenceCoroutine != null || site != null && site.HasActiveConcreteFailure))
             CancelAndRelease(false);
         else
@@ -68,6 +72,7 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
 
     public override void OnDestroy()
     {
+        StopPourAudio();
         if (HasAuthority && (criticalFailureSequenceCoroutine != null || site != null && site.HasActiveConcreteFailure))
             CancelAndRelease(false);
         else
@@ -171,6 +176,7 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
         {
             SetState(WheelbarrowPouringState.Active);
             activeWheelbarrow.SetPouringState(true);
+            activeWheelbarrow.EmitConfirmedAudio(WheelbarrowAudioCue.PourStart);
         }
         return true;
     }
@@ -351,6 +357,7 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
 
     private void Update()
     {
+        UpdatePourAudio();
         if (!HasAuthority || profile == null) return;
         if (State != WheelbarrowPouringState.Active) return;
         if (!IsReadyForParticipants())
@@ -361,6 +368,8 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
         }
 
         float difference = Mathf.Abs(LeftCursor - RightCursor);
+        if (UpdateWarningLatch(difference, profile.SynchronizedTolerance, warningHysteresis, ref warningArmed))
+            SendPourUiCue(WheelbarrowAudioCue.UiWarning, LeftPlayer, RightPlayer);
         float synchronizedProgress = difference <= profile.SynchronizedTolerance ? Mathf.Min(LeftCursor, RightCursor) : 0f;
         wheelbarrow.PhysicsBody.MoveRotation(transportRotation * Quaternion.Euler(profile.MaximumPourAngle * synchronizedProgress, 0f, 0f));
 
@@ -388,7 +397,11 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
 
             SetState(WheelbarrowPouringState.Success);
             wheelbarrow.RestoreSecuredDockPose();
-            if (wheelbarrow.ConsumeConcreteLoad()) site?.TryAcceptConcreteLoad(1);
+            if (wheelbarrow.ConsumeConcreteLoad() && site != null && site.TryAcceptConcreteLoad(1))
+            {
+                wheelbarrow.EmitConfirmedAudio(WheelbarrowAudioCue.WetUnload);
+                SendPourUiCue(WheelbarrowAudioCue.UiSuccess, LeftPlayer, RightPlayer);
+            }
             ReleasePlayers();
             wheelbarrow.SetPouringState(false);
             return;
@@ -542,6 +555,8 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
             yield break;
         }
 
+        activeWheelbarrow.EmitConfirmedAudio(WheelbarrowAudioCue.WetUnload);
+        activeWheelbarrow.EmitConfirmedAudio(WheelbarrowAudioCue.Tip);
         criticalFailureConcreteConsumed = false;
         criticalFailureConcreteLoadsBefore = 0;
     }
@@ -667,7 +682,56 @@ public class WheelbarrowPouringMinigame : NetworkBehaviour
     public bool IsPlayersTurn(ulong clientId) => IsPlayerParticipant(clientId);
     public float GetCursor(ulong clientId) => LeftPlayer == clientId ? LeftCursor : RightCursor;
 
-    private void SetState(WheelbarrowPouringState value) { localState = value; if (IsNetworkActive && IsServer) stateNetwork.Value = (byte)value; }
+    public static bool IsPourAudible(WheelbarrowPouringState state, float left, float right, float tolerance) =>
+        state == WheelbarrowPouringState.Active && Mathf.Abs(left - right) <= tolerance && Mathf.Min(left, right) > 0f;
+
+    public static bool UpdateWarningLatch(float difference, float tolerance, float hysteresis, ref bool armed)
+    {
+        if (difference <= Mathf.Max(0f, tolerance - Mathf.Clamp(hysteresis, 0f, tolerance))) armed = true;
+        if (!armed || difference <= tolerance) return false;
+        armed = false;
+        return true;
+    }
+
+    public static ulong[] ResolveUiRecipients(ulong left, ulong right)
+    {
+        if (left == NoPlayer) return right == NoPlayer ? Array.Empty<ulong>() : new[] { right };
+        return right == NoPlayer || right == left ? new[] { left } : new[] { left, right };
+    }
+
+    private void SendPourUiCue(WheelbarrowAudioCue cue, ulong left, ulong right)
+    {
+        WheelbarrowController cart = station != null ? station.DockedWheelbarrow : wheelbarrow;
+        if (cart != null) cart.EmitPourUiCue(cue, left, right);
+    }
+
+    private void UpdatePourAudio()
+    {
+        WheelbarrowController cart = station != null ? station.DockedWheelbarrow : wheelbarrow;
+        bool audible = Time.timeScale > 0f && profile != null && cart != null && cart.State == WheelbarrowState.Pouring &&
+            IsPourAudible(State, LeftCursor, RightCursor, profile.SynchronizedTolerance);
+        WheelbarrowAudioEmitter emitter = null;
+        if (audible && cart != null) cart.TryGetComponent(out emitter);
+        if (pourEmitter != null && pourEmitter != emitter) StopPourAudio();
+        pourEmitter = emitter;
+        if (pourEmitter != null) pourEmitter.SetPouringLoop(this, audible);
+    }
+
+    private void StopPourAudio()
+    {
+        if (pourEmitter != null) pourEmitter.StopPouringLoop(this);
+        pourEmitter = null;
+    }
+
+    protected void OnDisable() => StopPourAudio();
+
+    private void SetState(WheelbarrowPouringState value)
+    {
+        if (value != localState) warningArmed = true;
+        localState = value;
+        if (value != WheelbarrowPouringState.Active) StopPourAudio();
+        if (IsNetworkActive && IsServer) stateNetwork.Value = (byte)value;
+    }
     private void SetLeftPlayer(ulong value) { localLeftPlayer = value; if (IsNetworkActive && IsServer) leftPlayerNetwork.Value = value; }
     private void SetRightPlayer(ulong value) { localRightPlayer = value; if (IsNetworkActive && IsServer) rightPlayerNetwork.Value = value; }
     private void SetCursors(float left, float right) { localLeft = left; localRight = right; if (IsNetworkActive && IsServer) { leftCursorNetwork.Value = left; rightCursorNetwork.Value = right; } }

@@ -21,6 +21,8 @@ public static class WheelbarrowSetup
     private const string WheelContactMaterialPath = Root + "/WheelContact.physicMaterial";
     private const string RopeTowContactMaterialPath = Root + "/RopeTowContact.physicMaterial";
     private const string RopeToolProfilePath = "Assets/ScriptableObjectAssets/New/RopeToolProfile.asset";
+    private const string AudioRoot = "Assets/Audio/Wheelbarrow";
+    private const string AudioProfilePath = AudioRoot + "/WheelbarrowAudioProfile.asset";
     private const float FoundationDockWheelClearance = 0.15f;
     private const float FailedConcreteNavMeshBakeMargin = 0.75f;
 
@@ -31,6 +33,109 @@ public static class WheelbarrowSetup
     {
         RunSetup();
         EditorApplication.Exit(0);
+    }
+
+    // Narrow entry point for audio maintenance. This never runs the scene setup.
+    public static string ConfigureWheelbarrowAudioAssets()
+    {
+        AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+        foreach (string guid in AssetDatabase.FindAssets("t:AudioClip", new[] { AudioRoot }))
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            if (path.Contains("/Ui")) continue;
+            AudioImporter importer = AssetImporter.GetAtPath(path) as AudioImporter;
+            if (importer != null && !importer.forceToMono)
+            {
+                importer.forceToMono = true;
+                importer.SaveAndReimport();
+            }
+        }
+        WheelbarrowAudioProfile profile = AssetDatabase.LoadAssetAtPath<WheelbarrowAudioProfile>(AudioProfilePath);
+        bool created = profile == null;
+        if (profile == null)
+        {
+            profile = ScriptableObject.CreateInstance<WheelbarrowAudioProfile>();
+            AssetDatabase.CreateAsset(profile, AudioProfilePath);
+        }
+        if (created)
+        {
+        SerializedObject serialized = new SerializedObject(profile);
+        SerializedProperty mixerProperty = serialized.FindProperty("outputMixer");
+        if (mixerProperty.objectReferenceValue == null)
+        {
+            UnityEngine.Audio.AudioMixer mixer = AssetDatabase.LoadAssetAtPath<UnityEngine.Audio.AudioMixer>(
+                "Assets/Audio/Tools/ToolsMixer.mixer");
+            if (mixer != null)
+                foreach (UnityEngine.Audio.AudioMixerGroup group in mixer.FindMatchingGroups("Tools"))
+                    if (group.name == "Tools") { mixerProperty.objectReferenceValue = group; break; }
+        }
+        SerializedProperty surface = serialized.FindProperty("defaultSurface");
+        SetAudioClips(surface.FindPropertyRelative("rolling"), AudioRoot + "/Rolling.wav");
+        SetAudioClips(surface.FindPropertyRelative("dragging"), AudioRoot + "/Dragging.wav");
+        SetAudioClips(surface.FindPropertyRelative("wetCargo"), AudioRoot + "/WetAccent1.ogg", AudioRoot + "/WetAccent2.ogg", AudioRoot + "/WetAccent3.ogg");
+        SetAudioClips(surface.FindPropertyRelative("solidCargo"), AudioRoot + "/Stone1.wav", AudioRoot + "/Stone2.wav", AudioRoot + "/Stone3.wav", AudioRoot + "/Stone4.wav");
+        SetAudioClips(serialized.FindProperty("pouringLoop"), AudioRoot + "/PourLoop.ogg");
+        serialized.FindProperty("referenceSpeed").floatValue = 5f;
+        SerializedProperty cues = serialized.FindProperty("cues");
+        var mappings = new Dictionary<WheelbarrowAudioCue, string[]>
+        {
+            { WheelbarrowAudioCue.SolidLoad, new[] { AudioRoot + "/SolidLoad.ogg" } },
+            { WheelbarrowAudioCue.SolidUnload, new[] { AudioRoot + "/SolidUnload.ogg" } },
+            { WheelbarrowAudioCue.WetLoad, new[] { AudioRoot + "/WetLoad.ogg" } },
+            { WheelbarrowAudioCue.WetUnload, new[] { AudioRoot + "/WetUnload.ogg" } },
+            { WheelbarrowAudioCue.Tip, new[] { AudioRoot + "/Tip.ogg" } },
+            { WheelbarrowAudioCue.SolidSpill, new[] { AudioRoot + "/Stone1.wav", AudioRoot + "/Stone3.wav" } },
+            { WheelbarrowAudioCue.Righting, new[] { AudioRoot + "/Righting.ogg" } },
+            { WheelbarrowAudioCue.PourStart, new[] { AudioRoot + "/PourStart.wav" } },
+            { WheelbarrowAudioCue.UiWarning, new[] { AudioRoot + "/UiWarning.wav" } },
+            { WheelbarrowAudioCue.UiSuccess, new[] { AudioRoot + "/UiSuccess.wav" } },
+            { WheelbarrowAudioCue.ToolHit, new[] {
+                "Assets/Audio/Tools/impact-metal-light-000-0f9b6e23.ogg",
+                "Assets/Audio/Tools/impact-metal-heavy-000-fbfc8e4b.ogg",
+                "Assets/Audio/Tools/impact-metal-heavy-002-524f65b6.ogg" } }
+        };
+        cues.arraySize = mappings.Count;
+        int index = 0;
+        foreach (var mapping in mappings)
+        {
+            SerializedProperty entry = cues.GetArrayElementAtIndex(index++);
+            entry.FindPropertyRelative("cue").intValue = (int)mapping.Key;
+            entry.FindPropertyRelative("gain").floatValue = mapping.Key == WheelbarrowAudioCue.UiWarning ||
+                mapping.Key == WheelbarrowAudioCue.UiSuccess ? 0.65f : 0.75f;
+            SetAudioClips(entry.FindPropertyRelative("clips"), mapping.Value);
+        }
+        serialized.ApplyModifiedPropertiesWithoutUndo();
+        EditorUtility.SetDirty(profile);
+        AssetDatabase.SaveAssets();
+        }
+        GameObject root = PrefabUtility.LoadPrefabContents(PrefabPath);
+        try
+        {
+            ConfigureWheelbarrowAudio(root, profile);
+            PrefabUtility.SaveAsPrefabAsset(root, PrefabPath);
+        }
+        finally { PrefabUtility.UnloadPrefabContents(root); }
+        return "Wheelbarrow audio profile and prefab configured.";
+    }
+
+    private static void SetAudioClips(SerializedProperty property, params string[] paths)
+    {
+        property.arraySize = paths.Length;
+        for (int i = 0; i < paths.Length; i++)
+        {
+            AudioClip clip = AssetDatabase.LoadAssetAtPath<AudioClip>(paths[i]);
+            if (clip == null) throw new InvalidOperationException("Missing wheelbarrow clip: " + paths[i]);
+            property.GetArrayElementAtIndex(i).objectReferenceValue = clip;
+        }
+    }
+
+    private static void ConfigureWheelbarrowAudio(GameObject root, WheelbarrowAudioProfile profile)
+    {
+        WheelbarrowAudioEmitter emitter = root.GetComponent<WheelbarrowAudioEmitter>();
+        if (emitter == null) emitter = root.AddComponent<WheelbarrowAudioEmitter>();
+        SerializedObject serialized = new SerializedObject(emitter);
+        serialized.FindProperty("profile").objectReferenceValue = profile;
+        serialized.ApplyModifiedPropertiesWithoutUndo();
     }
 
     public static string ConfigureWheelbarrowNetworkAuthority()
@@ -137,6 +242,7 @@ public static class WheelbarrowSetup
         networkTransform.RotationLerpSmoothing = false;
         networkTransform.UseUnreliableDeltas = true;
         WheelbarrowController controller = root.AddComponent<WheelbarrowController>();
+        ConfigureWheelbarrowAudio(root, AssetDatabase.LoadAssetAtPath<WheelbarrowAudioProfile>(AudioProfilePath));
         NavMeshObstacle navigationObstacle = root.AddComponent<NavMeshObstacle>();
         navigationObstacle.shape = NavMeshObstacleShape.Box;
         navigationObstacle.center = new Vector3(0f, 0.62f, -0.15f);

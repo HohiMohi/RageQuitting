@@ -23,6 +23,14 @@ public class WheelbarrowPresentationController : MonoBehaviour
     private Transform driverAnchor;
     private Transform[] visualRoots = Array.Empty<Transform>();
     private Vector3 observedVelocity;
+    private bool observedGrounded;
+    private bool observedTowed;
+    public Vector3 ObservedVelocity => observedVelocity;
+    public bool ObservedGrounded => observedGrounded;
+    public bool ObservedTowed => observedTowed;
+    public uint ObservedEpoch => currentEpoch;
+    public bool HasFreshMotion => active && snapshots.Count >= 2 &&
+        lastSnapshotArrivalTime >= 0d && Time.unscaledTimeAsDouble - lastSnapshotArrivalTime <= 0.3d;
     private float observedYawRate;
     private Vector3 presentedPosition;
     private Quaternion presentedRotation = Quaternion.identity;
@@ -110,6 +118,9 @@ public class WheelbarrowPresentationController : MonoBehaviour
         currentEpoch = wheelbarrow != null ? wheelbarrow.AuthorityEpoch : 0;
         latestSequence = 0;
         hasSequence = false;
+        lastSnapshotArrivalTime = -1d;
+        observedGrounded = false;
+        observedTowed = false;
         observedVelocity = Vector3.zero;
         observedYawRate = 0f;
         extrapolationTime = 0f;
@@ -223,6 +234,8 @@ public class WheelbarrowPresentationController : MonoBehaviour
             rotation = first.Rotation;
             steeringAngle = first.SteeringAngle;
             wheelSpin = first.WheelSpinDegrees;
+            observedGrounded = first.Grounded;
+            observedTowed = first.Towed;
             observedVelocity = first.LinearVelocity;
             observedYawRate = Vector3.Dot(first.AngularVelocity, Vector3.up) * Mathf.Rad2Deg;
             return;
@@ -240,6 +253,9 @@ public class WheelbarrowPresentationController : MonoBehaviour
             rotation = Quaternion.Slerp(previous.Rotation, next.Rotation, t);
             steeringAngle = Mathf.Lerp(previous.SteeringAngle, next.SteeringAngle, t);
             wheelSpin = previous.WheelSpinDegrees + Mathf.DeltaAngle(previous.WheelSpinDegrees, next.WheelSpinDegrees) * t;
+            WheelbarrowMotionSnapshot contact = t < 0.5f ? previous : next;
+            observedGrounded = contact.Grounded;
+            observedTowed = contact.Towed;
             observedVelocity = Vector3.Lerp(previous.LinearVelocity, next.LinearVelocity, t);
             observedYawRate = Vector3.Dot(
                 Vector3.Lerp(previous.AngularVelocity, next.AngularVelocity, t),
@@ -259,6 +275,8 @@ public class WheelbarrowPresentationController : MonoBehaviour
         wheelSpin = latest.WheelSpinDegrees +
             Vector3.Dot(latest.LinearVelocity, latest.Rotation * Vector3.forward) /
             Mathf.Max(0.01f, wheelRadius) * Mathf.Rad2Deg * extrapolationTime;
+        observedGrounded = latest.Grounded;
+        observedTowed = latest.Towed;
         observedVelocity = latest.LinearVelocity;
         observedYawRate = Vector3.Dot(latest.AngularVelocity, Vector3.up) * Mathf.Rad2Deg;
     }

@@ -1,0 +1,36 @@
+Wheelbarrow audio sources
+
+BigSoundBank, Joseph Sardin, CC0
+Rolling.wav: squeaky-wheelbarrow-3-s2518.wav, cropped, mono, normalized and looped
+https://bigsoundbank.com/squeaky-wheelbarrow-3-s2518.html
+Dragging.wav: grinding-metal-gate-s0683.wav, cropped and looped
+https://bigsoundbank.com/grinding-metal-gate-s0683.html
+Stone1-4.wav: fall-of-stone-s1022.wav, cropped and normalized
+https://bigsoundbank.com/fall-of-stone-s1022.html
+PourStart.wav: grinding-metal-gate-1-s0303.wav, mono and normalized
+https://bigsoundbank.com/grinding-metal-gate-1-s0303.html
+https://creativecommons.org/publicdomain/zero/1.0/
+
+rubberduck, CC0
+PourLoop.ogg: loop_water_01.ogg
+WetLoad.ogg: slime_03.ogg
+WetUnload.ogg: slime_07.ogg
+WetAccent1-2.ogg: slime_10.ogg, slime_12.ogg
+https://opengameart.org/content/40-cc0-water-splash-slime-sfx
+WetAccent3.ogg: mud_04.ogg
+https://opengameart.org/content/25-cc0-mud-sfx
+Tip.ogg: metal_falling_01.ogg
+Righting.ogg: metal_hit_02.ogg
+SolidUnload.ogg: metal_hit_04.ogg
+SolidLoad.ogg: wood_falling_02.ogg
+https://opengameart.org/content/100-cc0-metal-and-wood-sfx
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Dustyroom, Casual Game Sounds, CC0
+UiSuccess.wav: DM-CGS-28.wav
+UiWarning.wav: DM-CGS-02.wav
+https://dustyroom.com/free-casual-game-sounds/
+License included in Dustyroom-license.pdf
+
+Tool hit uses existing Kenney CC0 metal clips in Assets/Audio/Tools.
+Selection is based on source descriptions and signal inspection. Final listening approval remains pending.

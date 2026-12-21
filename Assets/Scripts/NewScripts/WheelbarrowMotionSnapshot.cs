@@ -14,6 +14,9 @@ public struct WheelbarrowMotionSnapshot : INetworkSerializable
     public float WheelSpinDegrees;
     public float ThrottleInput;
     public float SteeringInput;
+    public byte ContactFlags;
+    public bool Grounded => (ContactFlags & 1) != 0;
+    public bool Towed => (ContactFlags & 2) != 0;
 
     public WheelbarrowMotionSnapshot(
         uint authorityEpoch,
@@ -26,7 +29,8 @@ public struct WheelbarrowMotionSnapshot : INetworkSerializable
         float steeringAngle,
         float wheelSpinDegrees,
         float throttleInput,
-        float steeringInput)
+        float steeringInput,
+        byte contactFlags = 0)
     {
         AuthorityEpoch = authorityEpoch;
         Sequence = sequence;
@@ -39,6 +43,7 @@ public struct WheelbarrowMotionSnapshot : INetworkSerializable
         WheelSpinDegrees = wheelSpinDegrees;
         ThrottleInput = throttleInput;
         SteeringInput = steeringInput;
+        ContactFlags = contactFlags;
     }
 
     public void NetworkSerialize<T>(BufferSerializer<T> serializer) where T : IReaderWriter
@@ -54,5 +59,6 @@ public struct WheelbarrowMotionSnapshot : INetworkSerializable
         serializer.SerializeValue(ref WheelSpinDegrees);
         serializer.SerializeValue(ref ThrottleInput);
         serializer.SerializeValue(ref SteeringInput);
+        serializer.SerializeValue(ref ContactFlags);
     }
 }

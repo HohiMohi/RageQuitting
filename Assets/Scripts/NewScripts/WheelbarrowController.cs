@@ -274,6 +274,59 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
     public float CurrentSteeringAngle => currentSteeringAngle;
     public float CurrentWheelSpinDegrees => wheelVisualSpinDegrees;
     public bool IsRopeTowActive => isRopeTowActive;
+    private readonly RaycastHit[] audioGroundHits = new RaycastHit[12];
+    private bool audioFreeGrounded;
+    public bool AudioGrounded => State == WheelbarrowState.Tipped
+        ? isRopeTowActive && ropeTowGroundCollider != null
+        : State == WheelbarrowState.Free ? audioFreeGrounded : drivenWheelGrounded;
+    public Vector3 AudioPhysicsVelocity => physicsBody != null ? physicsBody.linearVelocity : Vector3.zero;
+    public WheelbarrowPresentationController AudioPresentation => presentationController;
+    public bool AudioLifecycleActive { get; private set; } = true;
+
+    internal void EmitConfirmedAudio(WheelbarrowAudioCue cue)
+    {
+        if (!HasAuthority || !AudioLifecycleActive) return;
+        if (IsSessionActive) ConfirmAudioClientRpc((byte)cue);
+        else PlayLocalAudio(cue);
+    }
+
+    internal void EmitPourUiCue(WheelbarrowAudioCue cue, ulong left, ulong right)
+    {
+        if (!HasAuthority || !AudioLifecycleActive ||
+            cue != WheelbarrowAudioCue.UiWarning && cue != WheelbarrowAudioCue.UiSuccess) return;
+        if (!IsSessionActive)
+        {
+            if (TryGetComponent(out WheelbarrowAudioEmitter emitter) && emitter != null) emitter.PlayPourUiCue(cue);
+            return;
+        }
+        var recipients = new List<ulong>(2);
+        foreach (ulong id in WheelbarrowPouringMinigame.ResolveUiRecipients(left, right))
+            if (NetworkManager.ConnectedClients.ContainsKey(id)) recipients.Add(id);
+        if (recipients.Count == 0) return;
+        ConfirmPourUiClientRpc((byte)cue, new ClientRpcParams
+        {
+            Send = new ClientRpcSendParams { TargetClientIds = recipients.ToArray() }
+        });
+    }
+
+    [ClientRpc]
+    private void ConfirmPourUiClientRpc(byte cue, ClientRpcParams rpc = default)
+    {
+        if (TryGetComponent(out WheelbarrowAudioEmitter emitter) && emitter != null)
+            emitter.PlayPourUiCue((WheelbarrowAudioCue)cue);
+    }
+
+    [ClientRpc]
+    private void ConfirmAudioClientRpc(byte cue)
+    {
+        PlayLocalAudio((WheelbarrowAudioCue)cue);
+    }
+
+    private void PlayLocalAudio(WheelbarrowAudioCue cue)
+    {
+        if (TryGetComponent(out WheelbarrowAudioEmitter emitter) && emitter != null)
+            emitter.PlayConfirmedCue(cue);
+    }
     public float CurrentRopeTowTension => ropeTowTension;
     public Collider RopeTowGroundCollider => ropeTowGroundCollider;
     public Vector3 RopeTowGroundNormal => ropeTowGroundNormal;
@@ -638,6 +691,11 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
         Gizmos.matrix = Matrix4x4.identity;
     }
 
+    protected void OnDisable()
+    {
+        if (TryGetComponent(out WheelbarrowAudioEmitter emitter) && emitter != null) emitter.StopAudio();
+    }
+
     private void OnDestroy()
     {
         SetRopeTowInactive(true);
@@ -670,6 +728,7 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
 
     public override void OnNetworkSpawn()
     {
+        AudioLifecycleActive = true;
         cargoNetwork.OnListChanged += OnCargoChanged;
         spillSequenceNetwork.OnValueChanged += OnSpillSequenceChanged;
         driverNetwork.OnValueChanged += OnDriverChanged;
@@ -719,6 +778,8 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
 
     public override void OnNetworkDespawn()
     {
+        AudioLifecycleActive = false;
+        if (TryGetComponent(out WheelbarrowAudioEmitter audioEmitter)) audioEmitter.StopAudio();
         SetRopeTowInactive(true);
         cargoNetwork.OnListChanged -= OnCargoChanged;
         spillSequenceNetwork.OnValueChanged -= OnSpillSequenceChanged;
@@ -758,7 +819,8 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
             currentSteeringAngle,
             wheelVisualSpinDegrees,
             throttleInput,
-            steeringInput);
+            steeringInput,
+            (byte)((AudioGrounded ? 1 : 0) | (isRopeTowActive ? 2 : 0)));
     }
 
     private WheelbarrowAuthorityPhysicsSeed CaptureAuthorityPhysicsSeed(uint authorityEpoch)
@@ -1203,10 +1265,34 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
         else if (State == WheelbarrowState.Tipped) ApplyTippedDamping();
         else if (State != WheelbarrowState.Docked && State != WheelbarrowState.Pouring &&
                  State != WheelbarrowState.TrappedInFailedConcrete && !IsRopeTowActive) ApplyIdleBrake();
+        if (State == WheelbarrowState.Free) UpdateAudioFreeGroundContact();
+        else audioFreeGrounded = false;
         UpdateWheelVisual();
         if (HasAuthority) DetectTipping();
         UpdateNavigationObstacle();
         PublishMotionIfDue(Time.fixedDeltaTime);
+    }
+
+    // Audio-only contact probe for the free wheel, which has no drive simulation contact update.
+    private void UpdateAudioFreeGroundContact()
+    {
+        audioFreeGrounded = false;
+        if (Vector3.ProjectOnPlane(AudioPhysicsVelocity, Vector3.up).sqrMagnitude <= 0.01f) return;
+        float radius = profile != null ? profile.WheelRadius : wheelVisualRadius;
+        float distance = radius + (profile != null ? profile.WheelContactProbeDistance : 0.12f);
+        Vector3 center = transform.TransformPoint(wheelVisualRootLocalPosition);
+        int count = Physics.RaycastNonAlloc(center + Vector3.up * 0.05f, Vector3.down,
+            audioGroundHits, distance + 0.05f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        ResolveWheelContactIgnoredRoots(out Transform driverRoot, out Transform passengerRoot);
+        float minimumDot = profile != null ? profile.MinimumWheelGroundNormalDot : 0.25f;
+        for (int i = 0; i < count; i++)
+        {
+            Collider candidate = audioGroundHits[i].collider;
+            if (candidate == null || IsWheelContactColliderIgnored(candidate, driverRoot, passengerRoot) ||
+                Vector3.Dot(audioGroundHits[i].normal, Vector3.up) < minimumDot) continue;
+            audioFreeGrounded = true;
+            return;
+        }
     }
 
     private void SimulateDrive()
@@ -2247,13 +2333,16 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
     private void TipOver()
     {
         if (IsServer) ReclaimPhysicsAuthority(true);
+        EmitConfirmedAudio(WheelbarrowAudioCue.Tip);
         ulong previousDriver = DriverClientId;
         tippedRestUp = ResolveTippedRestUp();
         SetState(WheelbarrowState.Tipped);
         if (previousDriver != NoClient) BeginSafeExit(previousDriver, false, true);
         bool trappedPassenger = HasHardenedPassengerConcrete;
         ReleasePassenger(true);
+        int cargoBeforeSpill = CargoCount;
         SpillAllCargo();
+        if (CargoCount < cargoBeforeSpill) EmitConfirmedAudio(WheelbarrowAudioCue.SolidSpill);
         if (!trappedPassenger) SpillConcrete();
         activeDock?.ForceReleaseWheelbarrow(this);
         activeDock = null;
@@ -2759,6 +2848,7 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
         pendingPassengerBoarding = null;
         SetPassenger(clientId);
         SetPassengerTransportCollisionState(clientId, true);
+        EmitConfirmedAudio(WheelbarrowAudioCue.PassengerBoard);
         if (profile != null && profile.EnableDiagnostics)
             Debug.Log($"[Wheelbarrow] Passenger boarding committed ({(automatic ? "automatic" : "manual")}) client={clientId} " +
                 $"velocity={velocityBefore}->{physicsBody.linearVelocity} angular={angularVelocityBefore}->{physicsBody.angularVelocity}.", this);
@@ -2928,6 +3018,7 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
         SetConcreteLoads(ConcreteLoads + 1);
         RefreshMassAndCenterOfMass();
         if (concreteCargoVisual != null) concreteCargoVisual.SetActive(true);
+        EmitConfirmedAudio(WheelbarrowAudioCue.WetLoad);
         return true;
     }
 
@@ -2942,6 +3033,7 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
             localCargo.Add(resource);
             InvalidateDrivenWheelPhysics();
             UpdateCargoTransforms();
+            EmitConfirmedAudio(WheelbarrowAudioCue.SolidLoad);
             return true;
         }
         if (IsServer) return LoadResourceServer(playerObject.OwnerClientId, resourceObject.NetworkObjectId);
@@ -2969,6 +3061,7 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
         if (IsSessionActive) cargoNetwork.Add(resourceId); else localCargo.Add(resource);
         InvalidateDrivenWheelPhysics();
         RefreshCargoReferences();
+        EmitConfirmedAudio(WheelbarrowAudioCue.SolidLoad);
         return true;
     }
 
@@ -3005,6 +3098,7 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
         BaseResourceNew resource = cargo[cargo.Count - 1];
         RemoveCargoReference(resource);
         resource.ReleaseFromTransport(player.transform.position + player.transform.forward, Quaternion.identity);
+        EmitConfirmedAudio(WheelbarrowAudioCue.SolidUnload);
         resource.TryGiveFromTransportTo(player.GetComponent<PlayerInteractionNew>());
         return true;
     }
@@ -3215,6 +3309,7 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
         if (!HasAuthority || ConcreteLoads <= 0 || HasHardenedPassengerConcrete) return;
         SetConcreteLoads(0);
         SetSpillSequence(localSpillSequence + 1);
+        EmitConfirmedAudio(WheelbarrowAudioCue.WetUnload);
     }
 
     public bool TryRemoveDownedPassenger(PlayerInteractionNew rescuer)
@@ -3327,6 +3422,7 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
         rightingStartedAt = -1f;
         rightingPlacementStarted = false;
         SetState(WheelbarrowState.Free);
+        EmitConfirmedAudio(WheelbarrowAudioCue.Righting);
         physicsBody.isKinematic = false;
         physicsBody.useGravity = true;
     }
@@ -4203,7 +4299,9 @@ public class WheelbarrowController : NetworkBehaviour, IConcreteBatchReceiver, I
     internal void ClearHardenedPassengerConcreteAfterEjection(PlayerConcreteTrapController trap)
     {
         if (!HasAuthority || trap == null) return;
+        bool spilled = State == WheelbarrowState.Tipped && ConcreteLoads > 0;
         SetConcreteLoads(0);
+        if (spilled) EmitConfirmedAudio(WheelbarrowAudioCue.SolidSpill);
         RefreshMassAndCenterOfMass();
     }
 

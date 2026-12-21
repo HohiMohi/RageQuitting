@@ -1,0 +1,90 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0bc27f55b6d0ddb44bb8d9774e76596f, type: 3}
+  m_Name: WheelbarrowAudioProfile
+  m_EditorClassIdentifier: Assembly-CSharp::WheelbarrowAudioProfile
+  defaultSurface:
+    rolling:
+    - {fileID: 8300000, guid: 94faf1fb7b353a14ca3ce22afc2a95de, type: 3}
+    dragging:
+    - {fileID: 8300000, guid: ccbb29c91a48ff14f925dc4593947a7a, type: 3}
+    wetCargo:
+    - {fileID: 8300000, guid: 1f9244025dff4ca4184468907396cf59, type: 3}
+    - {fileID: 8300000, guid: 107a245477a3ea94aaf15bda08b4d71b, type: 3}
+    - {fileID: 8300000, guid: 62ebf3dc9cf5c344990edf6d679d6aa9, type: 3}
+    solidCargo:
+    - {fileID: 8300000, guid: 0c8fa7b5dd7688a40a93a70ddaf0a330, type: 3}
+    - {fileID: 8300000, guid: 1c179cffc72a5ea449be6ab82e56e7af, type: 3}
+    - {fileID: 8300000, guid: 413c52afbd47ee0489530fcd90efa75a, type: 3}
+    - {fileID: 8300000, guid: 60efb3123fade4b42a4a4736261f0882, type: 3}
+  cues:
+  - cue: 0
+    clips:
+    - {fileID: 8300000, guid: f992c8bd61aca7d458f81d3e740aa67b, type: 3}
+    gain: 0.75
+  - cue: 1
+    clips:
+    - {fileID: 8300000, guid: 41a26fa57cd509c429042eadc1a456ee, type: 3}
+    gain: 0.75
+  - cue: 2
+    clips:
+    - {fileID: 8300000, guid: ed689e4ffc8b18b428f113006928fd5c, type: 3}
+    gain: 0.75
+  - cue: 3
+    clips:
+    - {fileID: 8300000, guid: 779238bb1b078364d87ca6b2178aba78, type: 3}
+    gain: 0.75
+  - cue: 4
+    clips:
+    - {fileID: 8300000, guid: 17686dada98ba4b4494aca69a04a53fe, type: 3}
+    gain: 0.75
+  - cue: 5
+    clips:
+    - {fileID: 8300000, guid: 0c8fa7b5dd7688a40a93a70ddaf0a330, type: 3}
+    - {fileID: 8300000, guid: 413c52afbd47ee0489530fcd90efa75a, type: 3}
+    gain: 0.75
+  - cue: 6
+    clips:
+    - {fileID: 8300000, guid: 5b652c93531a5bf4bb0bfdda805a1bb7, type: 3}
+    gain: 0.75
+  - cue: 8
+    clips:
+    - {fileID: 8300000, guid: d9dc5fed29fea6a41941bdff48ac8c05, type: 3}
+    gain: 0.75
+  - cue: 9
+    clips:
+    - {fileID: 8300000, guid: cebe4d651a295f74cb7a01fa0d7f5354, type: 3}
+    gain: 0.65
+  - cue: 10
+    clips:
+    - {fileID: 8300000, guid: 4b1a3a72a6d72aa419dffc78f68bac60, type: 3}
+    gain: 0.65
+  - cue: 11
+    clips:
+    - {fileID: 8300000, guid: fbe342852f657d441b226de64e3bfc5c, type: 3}
+    - {fileID: 8300000, guid: da69f2d76437abe4ebf43182f25a161a, type: 3}
+    - {fileID: 8300000, guid: 696f5493417ad5f48b962684081323ed, type: 3}
+    gain: 0.75
+  pouringLoop:
+  - {fileID: 8300000, guid: 6ccdcbd5b38443e4ea60e19c533b549b, type: 3}
+  pouringGain: 0.7
+  outputMixer: {fileID: -4289311309342168394, guid: 7098c9448b43bc843994de33b01ee69e, type: 2}
+  minimumDistance: 1.5
+  maximumDistance: 16
+  minimumGain: 0.15
+  maximumGain: 0.8
+  minimumPitch: 0.8
+  maximumPitch: 1.2
+  referenceSpeed: 5
+  movementThreshold: 0.15
+  minimumAccentInterval: 2
+  maximumAccentInterval: 5

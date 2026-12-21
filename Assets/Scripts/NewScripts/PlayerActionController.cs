@@ -297,6 +297,7 @@ public partial class PlayerActionController : NetworkBehaviour
 
         if (!TryGetSingleActionTarget(actionRange, out IDamageable damageable, out Collider hitCollider))
         {
+            TryHandleWheelbarrowImpact(selectedItem, out _, out _);
             Debug.Log("No 'Action' objects in range");
             return false;
         }
@@ -686,6 +687,7 @@ public partial class PlayerActionController : NetworkBehaviour
     public override void OnNetworkSpawn()
     {
         ResetPilotAudioNetworkState();
+        ResetWheelbarrowAudioNetworkState();
         if (IsServer)
         {
             lastServerMountingNailImpactSequence = 0;
@@ -699,6 +701,7 @@ public partial class PlayerActionController : NetworkBehaviour
     public override void OnNetworkDespawn()
     {
         ResetPilotAudioNetworkState();
+        ResetWheelbarrowAudioNetworkState();
         nextServerFoundationSoilImpactTime = 0d;
         CancelSawCuttingImmediately();
         HandleCrowbarExtractionNetworkDespawn();
@@ -1427,7 +1430,8 @@ public partial class PlayerActionController : NetworkBehaviour
             }
         }
 
-        if (!hit && impactItem != null && IsPilotTool(impactItem.itemType)
+        bool cartHandled = !hit && TryHandleWheelbarrowImpact(impactItem, out _, out _);
+        if (!hit && !cartHandled && impactItem != null && IsPilotTool(impactItem.itemType)
             && _playerInteraction != null && _playerInteraction.TryGetAimRay(out Ray contactRay))
         {
             float contactRange = Mathf.Max(0f, _playerInteraction.InteractionDistance);

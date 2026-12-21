@@ -657,6 +657,7 @@ GameObject:
   - component: {fileID: 2204065848410412102}
   - component: {fileID: 3048584576807135865}
   - component: {fileID: 8684802221519167923}
+  - component: {fileID: 4965470260729503327}
   m_Layer: 0
   m_Name: Wheelbarrow
   m_TagString: Untagged
@@ -1091,6 +1092,19 @@ MonoBehaviour:
   SwitchTransformSpaceWhenParented: 0
   Interpolate: 1
   SlerpPosition: 0
+--- !u!114 &4965470260729503327
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3230952586156999146}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 66efac1930f90cf47acd77742a2c4649, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::WheelbarrowAudioEmitter
+  profile: {fileID: 11400000, guid: 43169080c2ac03f49b2241a115bcd8a6, type: 2}
 --- !u!1 &3335874431257752131
 GameObject:
   m_ObjectHideFlags: 0
